@@ -2,8 +2,8 @@
 
 Test tooling for Pathfinder: Wrath of the Righteous mods. Public repository,
 AGPL-3.0. Read [README.md](README.md),
-[docs/README.md](docs/README.md) and [docs/offline.md](docs/offline.md) before
-changing behavior. CLAUDE.md is the single real instruction file: `AGENTS.md` points
+[docs/README.md](docs/README.md), [docs/offline.md](docs/offline.md) and
+[docs/ingame.md](docs/ingame.md) before changing behavior. CLAUDE.md is the single real instruction file: `AGENTS.md` points
 to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
 
 ## Layout
@@ -23,8 +23,14 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
   dependencies and validate reports. `src/WotR.Testing.Snapshot/` (`wotr-snapshot`)
   reads the A* settings of the mechanics scenes for `New-WotrSnapshot.ps1`. These
   tools contain no game files.
-  Planned: `src/WotR.Testing.InGame/` for in-game testing (added to the meta-package),
-  and a shared library both use once they need one.
+- In-game testing: `src/WotR.Testing.InGame/` (test API, host install target;
+  packed by `src/WotR.Testing.InGame.Package/`), `src/WotR.Testing.InGame.Host/`
+  (the UMM host mod), `src/WotR.Testing.InGame.Protocol/` (messages, framing,
+  sessions, TCP client), `src/WotR.Testing.Runner*/` (run server and xUnit/fuzz
+  bridges), `src/WotR.Testing.Client/` (planning, connection, partitions, reports),
+  `src/WotR.Testing.TestAdapter/` (VSTest `.wotrtests` source) and
+  `src/WotR.Testing.Platform/` (Microsoft.Testing.Platform application).
+  `tests/WotR.Testing.InGame.Tests/` covers what needs no game.
 - `scripts/`: `Invoke-WotrOfflineTests.ps1` (generic runner) and
   `New-WotrSnapshot.ps1` (game-file snapshot). Consumers call these paths through
   the submodule; moving them is a breaking change.
@@ -36,8 +42,10 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
     inputs.
   - `tests/WotR.Testing.Offline.Tests/`: the offgame scope; the game's Unity
     Mono runtime. Without the game inputs it reports itself as skipped.
-  - `tests/fixtures/`: small synthetic fixtures (`MonoTests/`) for the CLI
-    integration tests.
+  - `tests/WotR.Testing.InGame.Tests/`: the in-game scope; protocol,
+    dispatcher, planning and client, no game inputs (also net48 on Windows).
+  - `tests/fixtures/`: small synthetic fixtures (`MonoTests/`, `InGameTests/`,
+    `InGameScenarios/`, `ScopeSamples/`) for the CLI integration tests.
   `WotR.Testing.slnx` lists the scopes: `dotnet test` at the repository root runs
   every scope it finds. `tests/test_sdk_template.py` keeps the SDK template's
   pinned versions and the template package's allowlist in step with the
@@ -71,6 +79,19 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
 - Keep the runtime differences (.NET Framework vs Unity Mono, rewritten Unity
   copies) visible in documentation and reports.
 
+## In-game testing rules
+
+- Defaults run every partition the test assembly declares; selections only narrow
+  it. Unmarked cases stay offgame. Contradictions and empty selections fail with
+  `[PLAN]` before anything runs.
+- The host never runs tests on its own, never installs or updates itself during a
+  run, and refuses runs it cannot run faithfully (changed test assembly, different
+  mod build, dirty session) with the cause. Never retry with substitutes.
+- By default a run starts its own game and fails with `[game-running]` when one is
+  open; only an explicit `attach` or `auto` runs in an open game. A game the run
+  starts loads in the background (focus handed back, never minimized) and is closed
+  afterwards; a game that was already running stays open.
+
 ## Verification
 
 - Toolchain: Windows, .NET SDK, PowerShell 7. `dotnet build WotR.Testing.slnx`
@@ -84,22 +105,35 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
   uvx ty==0.0.82 check tests
   ```
 - Opt-in runner integration tests: restore `tests/fixtures/MonoTests/MonoTests.csproj`,
+  and `tests/fixtures/InGameTests/InGameTests.csproj` for planned runs,
   set `WOTR_TEST_INTEGRATION=1`, then run the Python suite above. They need local
-  game inputs and skip in public CI. Verify real game behavior through a consumer: the
-  AttributeFeats repository (`external/wotr-testing` submodule) runs
-  `pwsh -NoProfile -File scripts/Invoke-OfflineMechanicsTests.ps1`, currently 10/10
-  on the default Unity Mono runtime. Changes to mod loading should also be checked
-  with a mod that has a dependency mod (TabletopTweaks-Base with -Core).
-  Point its submodule at a local branch to test before publishing. Do not claim
-  untested behavior has passed.
+  game inputs and skip in public CI. `WOTR_TEST_INGAME=1` also starts and closes the
+  installed game with the host (install it once with `-t:InstallWotrInGameHost`).
+- Verify real game behavior by running a consumer mod's offline tests, such as
+  AttributeFeats, against this branch packed under a local-only version. Only run its
+  tests: point a temporary copy at the local package and leave the consumer's
+  repository unchanged. Use a fresh, isolated NuGet package cache for each
+  verification (point `NUGET_PACKAGES` or `globalPackagesFolder` at a clean empty
+  directory) and restore the temporary copy with it before running its tests;
+  otherwise NuGet may restore an earlier cached build and passing tests would not
+  verify this branch. Check changes to mod loading with a mod that has a dependency
+  mod (TabletopTweaks-Base with -Core). Do not claim untested behavior has passed.
 - Run `dotnet test` at the repository root for the default scope: every scope in
   `WotR.Testing.slnx`. This is the full-scope entry point for Windows with a
   WotR installation; it needs a .NET SDK that reads `.slnx` (9.0.2xx+ / 10) and
   game inputs for the net48 projects. The fuzzing scope needs no game inputs;
   the offgame scope runs on the game's Unity Mono runtime and reports itself as
-  skipped without the inputs. Public CI runs only the game-independent fuzzing
-  scope with an explicit project path (SDK 8.0.x, ubuntu, no game installation).
-- Use CLI and code; do not use computer use or launch the game for offline work.
+  skipped without the inputs; the in-game scope covers the protocol, dispatcher,
+  planning and client without the game (also net48 on Windows) and does not show
+  that anything works inside the player. Public CI runs the game-independent
+  fuzzing and in-game scopes with explicit project paths (SDK 8.0.x, ubuntu, no
+  game installation):
+  `dotnet test tests/WotR.Testing.Fuzzing.Tests/WotR.Testing.Fuzzing.Tests.csproj`
+  and
+  `dotnet test tests/WotR.Testing.InGame.Tests/WotR.Testing.InGame.Tests.csproj`.
+  Building the offline and in-game libraries still needs game files.
+- Use CLI and code; do not use computer use. Do not launch the game for offline
+  work; in-game work launches it only through the test runner.
 
 ## Changes
 

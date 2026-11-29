@@ -49,7 +49,10 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
   `WotR.Testing.slnx` lists the scopes: `dotnet test` at the repository root runs
   every scope it finds. `tests/test_sdk_template.py` keeps the SDK template's
   pinned versions and the template package's allowlist in step with the
-  repository.
+  repository. `tests/headless_launch.py` is the muted, recoverable headless
+  game-launch harness for in-game test runs (OSS-23); checks never launch the
+  game — its process/Steam edge is faked in `tests/test_headless_launch.py`.
+
 - `docs/`: public documentation. `data/`: no datasets; game files never go there.
 - `.github/`: CI, pull request template and CODEOWNERS.
 - `notes/`: optional private notes submodule; public builds and checks must not

@@ -36,10 +36,20 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
   the submodule; moving them is a breaking change.
 - `examples/training/`: Python training programs for the battle environment, which
   connect to `BattleEnvironmentServer` in a battle fixture test; no game files.
-- `tests/`: repository checks, CLI integration tests and small synthetic fixtures
-  (`tests/fixtures/`) for the native runtime, FsCheck and in-game runs.
-  `tests/test_sdk_template.py` keeps the SDK template's pinned versions and the
-  template package's allowlist in step with the repository.
+- `tests/`: the test scopes of this repository, the repository checks and the
+  CLI integration fixtures.
+  - `tests/WotR.Testing.Fuzzing.Tests/`: the fuzzing scope; .NET 8, no game
+    inputs.
+  - `tests/WotR.Testing.Offline.Tests/`: the offgame scope; the game's Unity
+    Mono runtime. Without the game inputs it reports itself as skipped.
+  - `tests/WotR.Testing.InGame.Tests/`: the in-game scope; protocol,
+    dispatcher, planning and client, no game inputs (also net48 on Windows).
+  - `tests/fixtures/`: small synthetic fixtures (`MonoTests/`, `InGameTests/`,
+    `InGameScenarios/`, `ScopeSamples/`) for the CLI integration tests.
+  `WotR.Testing.slnx` lists the scopes: `dotnet test` at the repository root runs
+  every scope it finds. `tests/test_sdk_template.py` keeps the SDK template's
+  pinned versions and the template package's allowlist in step with the
+  repository.
 - `docs/`: public documentation. `data/`: no datasets; game files never go there.
 - `.github/`: CI, pull request template and CODEOWNERS.
 - `notes/`: optional private notes submodule; public builds and checks must not
@@ -95,8 +105,7 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
   uvx ty==0.0.82 check tests
   ```
 - Opt-in runner integration tests: restore `tests/fixtures/MonoTests/MonoTests.csproj`,
-  `tests/fixtures/FuzzTests/FuzzTests.csproj` for FsCheck integration and
-  `tests/fixtures/InGameTests/InGameTests.csproj` for planned runs,
+  and `tests/fixtures/InGameTests/InGameTests.csproj` for planned runs,
   set `WOTR_TEST_INTEGRATION=1`, then run the Python suite above. They need local
   game inputs and skip in public CI. `WOTR_TEST_INGAME=1` also starts and closes the
   installed game with the host (install it once with `-t:InstallWotrInGameHost`).
@@ -109,12 +118,20 @@ to it and `.github/copilot-instructions.md` points to `../CLAUDE.md`.
   otherwise NuGet may restore an earlier cached build and passing tests would not
   verify this branch. Check changes to mod loading with a mod that has a dependency
   mod (TabletopTweaks-Base with -Core). Do not claim untested behavior has passed.
-- Run `dotnet test tests/WotR.Testing.Fuzzing.Tests/WotR.Testing.Fuzzing.Tests.csproj`
-  for game-independent fuzzing tests and
-  `dotnet test tests/WotR.Testing.InGame.Tests/WotR.Testing.InGame.Tests.csproj` for
-  the in-game protocol, dispatcher, planning and client (also net48 on Windows).
-  Public CI runs these; building the offline and in-game libraries still needs game
-  files. They do not show that anything works inside the player.
+- Run `dotnet test` at the repository root for the default scope: every scope in
+  `WotR.Testing.slnx`. This is the full-scope entry point for Windows with a
+  WotR installation; it needs a .NET SDK that reads `.slnx` (9.0.2xx+ / 10) and
+  game inputs for the net48 projects. The fuzzing scope needs no game inputs;
+  the offgame scope runs on the game's Unity Mono runtime and reports itself as
+  skipped without the inputs; the in-game scope covers the protocol, dispatcher,
+  planning and client without the game (also net48 on Windows) and does not show
+  that anything works inside the player. Public CI runs the game-independent
+  fuzzing and in-game scopes with explicit project paths (SDK 8.0.x, ubuntu, no
+  game installation):
+  `dotnet test tests/WotR.Testing.Fuzzing.Tests/WotR.Testing.Fuzzing.Tests.csproj`
+  and
+  `dotnet test tests/WotR.Testing.InGame.Tests/WotR.Testing.InGame.Tests.csproj`.
+  Building the offline and in-game libraries still needs game files.
 - Use CLI and code; do not use computer use. Do not launch the game for offline
   work; in-game work launches it only through the test runner.
 

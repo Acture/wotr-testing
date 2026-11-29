@@ -109,6 +109,21 @@ Outputs go to the ignored `artifacts/` directory. Public CI runs the independent
 fuzzing library's tests and the game-free in-game infrastructure tests; building
 the offline and in-game libraries needs game files.
 
+## Tests
+
+`dotnet test` at the repository root runs every test scope in
+`WotR.Testing.slnx`: the game-independent fuzzing scope, the offgame scope,
+which runs the fuzz targets and the FsCheck properties on the game's own Unity
+Mono runtime, and the in-game scope, which covers the protocol, dispatcher,
+planning and client without the game. The offgame scope reports itself as
+skipped when no WotR installation is available, so the run neither fails nor
+passes silently. See [tests/README.md](tests/README.md) for the scopes and the
+opt-in CLI integration tests.
+
+```powershell
+dotnet test
+```
+
 ## Repository layout
 
 | Path | Owns |
@@ -116,7 +131,7 @@ the offline and in-game libraries needs game files.
 | `src/` | Libraries and their MSBuild targets ([overview](src/README.md)) |
 | `templates/` | The SDK template for a mod's test project ([WotR.Testing.Sdk](templates/WotR.Testing.Sdk/README.md)) |
 | `scripts/` | Test runner and game-file snapshot scripts, called by consumers through the submodule |
-| `tests/` | Repository checks, game-free unit tests and synthetic fixtures for native runtime, FsCheck and in-game integration |
+| `tests/` | Test scopes, repository checks and synthetic fixtures for native runtime, FsCheck and in-game integration |
 | `docs/` | Public documentation ([index](docs/README.md)) |
 | `data/` | No datasets; game files never belong in this repository |
 | `.github/` | CI, pull request template and CODEOWNERS |

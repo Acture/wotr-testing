@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- New `WotrAllowMissingInputs` build property for the offline targets: a test
+  project that must build and run without the game reports the missing inputs as
+  a warning instead of a build error, and leaves out the game references, the
+  module initializer and the offline run.
+- `dotnet test` at the repository root now runs every test scope in
+  `WotR.Testing.slnx`: the game-independent fuzzing scope, the offgame scope
+  and the in-game scope. The offgame scope runs the fuzz targets and the
+  FsCheck properties on the game's own Unity Mono runtime; without a WotR
+  installation it reports itself as skipped, so the run neither fails nor
+  passes the scope silently. The in-game scope
+  (`tests/WotR.Testing.InGame.Tests/`) covers the host protocol, the
+  main-thread dispatcher, run planning and the client without the game (also
+  on .NET Framework 4.8 on Windows); public CI runs it and the fuzzing scope
+  from their explicit project paths, as the runners have no WotR installation
+  and their SDK does not read `.slnx`.
+- The offgame scope moved from `tests/fixtures/FuzzTests/` to
+  `tests/WotR.Testing.Offline.Tests/`: it is a default scope now, not an opt-in
+  fixture. A failed fuzz run leaves its report, with the seed and the minimized
+  replay case, next to the run report.
+
 - New `WotR.Testing.Sdk` template package and the `templates/WotR.Testing.Sdk/`
   template it carries: a .NET Framework 4.8 xUnit v2 test project with every
   dependency pinned as a `PackageReference` (`WotR.Testing`, the test SDK, xUnit

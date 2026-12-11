@@ -41,7 +41,7 @@ namespace WotR.Testing.BattleTests
             s.Companions.Add("fighter2");
             if (!controlled) { f.WithAI(true); f2.WithAI(true); w.WithAI(true); }
             s.Unit("elite", "enemies", Guids.Cultist).WithBaseStat(StatType.AC, Setting("WOTR_EYE_AC", 25))
-                .WithBaseStat(StatType.HitPoints, Setting("WOTR_EYE_HP", 15))
+                .WithBaseStat(StatType.HitPoints, Setting("WOTR_EYE_HP", 19))
                 .WithBaseStat(StatType.Strength, Setting("WOTR_EYE_STR", 20))
                 .WithBaseStat(StatType.SaveWill, 30).At(52, 40, -68);
             return s;

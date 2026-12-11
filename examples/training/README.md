@@ -141,8 +141,8 @@ mods, starts the player, or uploads data. Keep reports and demonstrations local.
 against one elite cultist on Core, in real time. The witch starts with no finite
 spell slots: the setup spends spontaneous slots through the game's spellbook API.
 She retains her crossbow, cantrips, hexes and consumables. Default enemy base stats
-are AC 25, HP 15, Strength 20 and Will 30; with the preset's modifiers these are
-AC 31, HP 26, Strength 22 and Will 32 on game 2.7.0. The witch's Evil Eye reduces
+are AC 25, HP 19, Strength 20 and Will 30; with the preset's modifiers these are
+AC 31, HP 30, Strength 22 and Will 32 on game 2.7.0. The witch's Evil Eye reduces
 AC by 4. Successful saves shorten its duration through the game's own rules.
 
 ```powershell
@@ -161,9 +161,9 @@ calibration. Freeze these settings before evaluating fresh seeds.
 Each policy writes `*.episodes.jsonl`. Failed, truncated and dirty episodes stay
 separate from victories and losses. A battle has a 360-game-second limit. The
 summary includes Wilson 95% intervals, elapsed seconds / 6 as rounds, HP lost,
-finite resources consumed, actual hex commands, buff applications, and the
-fraction of game time the elite has the AC hex. Coverage comes from the game's
-buff-added/removed events, not sampled observations. `eye` also exports full
+finite resources consumed, actual hex commands, episodes using a hex, buff
+applications, and the fraction of game time the elite has the AC hex. Coverage
+comes from the game's buff-added/removed events, not sampled observations. `eye` also exports full
 accepted observation/action demonstrations from clean completed episodes,
 including losses. Keep these large, privileged-state datasets local.
 

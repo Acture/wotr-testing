@@ -33,6 +33,9 @@ def summarize(rows: list[dict]) -> dict:
 	comparisons = sum(r.get("comparisons", 0) for r in valid)
 	seconds = sum(r.get("gameSeconds", 0) for r in valid)
 	eyes = sum(v for k, v in acts.items() if "EvilEye" in k)
+	eye_episodes = sum(
+		any("EvilEye" in k and v > 0 for k, v in r.get("acted", {}).items()) for r in valid
+	)
 	offensive = sum(
 		v for k, v in acts.items() if k == "UnitAttack" or k.startswith("UnitUseAbility:")
 	)
@@ -50,6 +53,8 @@ def summarize(rows: list[dict]) -> dict:
 		"mean_hp_lost": mean("hpLost"),
 		"resources_per_episode": {k: v / n for k, v in resources.items()} if n else {},
 		"mean_eye_casts": eyes / n if n else None,
+		"episodes_using_eye": eye_episodes,
+		"eye_episode_rate": eye_episodes / n if n else None,
 		"mean_eye_applications": mean("eyeApplications"),
 		"mean_eye_coverage": mean("eyeCoverage"),
 		"time_weighted_eye_coverage": sum(r.get("eyeSeconds", 0) for r in valid) / seconds

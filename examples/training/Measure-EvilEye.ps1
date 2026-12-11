@@ -4,7 +4,7 @@ param(
     [ValidateSet('eye', 'no-eye', 'game-ai', 'bc')][string[]]$Policies = @('eye', 'no-eye', 'game-ai'),
     [ValidateRange(1024, 65535)][int]$BcPort = 18942,
     [int]$EnemyBaseAC = 25,
-    [ValidateRange(1, 1000)][int]$EnemyBaseHP = 15,
+    [ValidateRange(1, 1000)][int]$EnemyBaseHP = 19,
     [ValidateRange(1, 100)][int]$EnemyBaseStrength = 20,
     [string]$OutputDirectory,
     [switch]$NoBuild

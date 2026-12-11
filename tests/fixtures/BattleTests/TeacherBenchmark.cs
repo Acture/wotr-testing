@@ -52,7 +52,7 @@ namespace WotR.Testing.BattleTests
             return s;
         }
 
-        private static Dictionary<string, int> Resources(OfflineBattle battle)
+        internal static Dictionary<string, int> Resources(OfflineBattle battle)
         {
             var result = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var entry in battle.Units.Where(u => u.Side == "party"))
@@ -66,12 +66,17 @@ namespace WotR.Testing.BattleTests
                             ? book.GetSpontaneousSlots(level) : book.GetMemorizedSpells(level).Count(s => s.Available);
                 foreach (var slot in entry.Unit.Body.QuickSlots)
                     if (slot.HasItem && slot.Item is Kingmaker.Items.ItemEntityUsable item)
-                        result[entry.Id + "/item/" + item.Blueprint.name] = new MechanicActionBarSlotItem { Item = item, Unit = entry.Unit }.GetResource();
+                    {
+                        var key = entry.Id + "/item/" + item.Blueprint.name;
+                        var available = new MechanicActionBarSlotItem { Item = item, Unit = entry.Unit }.GetResource();
+                        result.TryGetValue(key, out var previous);
+                        result[key] = available < 0 || previous < 0 ? -1 : previous + available;
+                    }
             }
             return result;
         }
 
-        private sealed class Actions : IUnitCommandActHandler
+        internal sealed class Actions : IUnitCommandActHandler
         {
             private readonly OfflineBattle battle;
             internal readonly Dictionary<string, int> Counts = new(StringComparer.Ordinal);

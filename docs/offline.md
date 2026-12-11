@@ -1060,6 +1060,16 @@ game would ask Unity for the system language.
   graph and bounds.
 - **Creature types.** The game gives undead and constructs no Constitution; pick
   test units whose rules match what is asserted.
+- **Held touch charges.** A spontaneous caster leaving combat with an undelivered
+  touch spell can fail in `UnitPartTouch.HandleObjectLeaveCombat`. The game's
+  removal path disposes the ability and clears its `Spellbook`, then attempts a
+  spontaneous-slot refund through that field. This is reported as a settlement
+  failure; the library does not replace the refund rule. It has not been verified
+  inside the Unity player.
+- **Ally-blocked movement.** Some crowded turn-based attacks end on a grid node
+  still marked ally-blocked. `UnitMovementAgent.Stop` logs an error during movement
+  completion, which fails settlement. The cause of the blocked endpoint is not
+  resolved; these episodes must not be scored as wins or losses.
 - **Harmony.** Runs use one `0Harmony` copy (UnityModManager's unless `-Harmony`
   says otherwise); which copy a player's game loads is not known. The comparison
   with other copies checks signatures only.

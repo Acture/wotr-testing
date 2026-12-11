@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Offline spell targeting reads the unit prefab's real GameObject layer, so a
+  point-targeting spell clicked on a unit does not fail on `get_layer`. Explicit
+  persistent cylinder and wall areas run with stand-in views and clean up on
+  Reset; pits still require Unity and automatic aura initialization is not added.
+- Battle unit hashes and Unity frame-cycle starts are deterministic across
+  resets and processes, including the game's initiative tie-breaks. Existing
+  unit hash values remain stable for the unit's lifetime.
+- Added an observation-only scripted teacher and a local benchmark against
+  native game AI, with JSONL demonstrations that exclude failed, truncated and
+  dirty episodes. See `examples/training/README.md`.
+- Added a depleted-spell-slot Evil Eye encounter, paired scripted and native-AI
+  benchmarks, buff-duration coverage measurements, and a small entity Transformer
+  for behavior cloning from teacher JSONL. The clone selects finite candidates;
+  it does not generate arbitrary ground points or implement PPO.
+- Benchmark resource accounting sums separate quick-slot items of the same type
+  instead of retaining only the last item's charges.
+
 - New `WotrAllowMissingInputs` build property for the offline targets: a test
   project that must build and run without the game reports the missing inputs as
   a warning instead of a build error, and leaves out the game references, the

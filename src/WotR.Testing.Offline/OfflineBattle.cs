@@ -267,6 +267,7 @@ namespace WotR.Testing.Offline
             baseline = BattleBaseline.Capture();
             outerRandom = GameRandom.Save();
             GameRandom.Init(Seed);
+            BattleUnitHashes.Begin();
             try
             {
                 foreach (var (name, values) in new[] { ("CorpulenceOverrideBySize", Scenario.CorpulenceOverrideBySize), ("CorpulenceFallbackBySize", Scenario.CorpulenceFallbackBySize) })
@@ -328,6 +329,7 @@ namespace WotR.Testing.Offline
             // The game's SceneLoader.LoadAreaCoroutine records the area and, without an enter point, the area itself as
             // the current part (NavMeshManager loads that part's graph); code such as BuffCollection.TickBuff reads it.
             new LoadedArea(blueprint, blueprint).MakeCurrent();
+            BattleAreaEffects.AreaLoaded = true;
             battleState = area.MainState;
             navigation = BattleNavigation.Load(blueprint);
             BattleWorker.NoteNavigation(navigation);
@@ -596,6 +598,7 @@ namespace WotR.Testing.Offline
             foreach (var companion in companions)
                 Step("remove " + companion.Id + " from the party", () => Game.Instance.Player.RemoveCompanion(companion.Unit, stayInGame: true));
             companions.Clear();
+            Step("end the battle's area effects", () => BattleAreaEffects.EndAll());
             for (var i = units.Count - 1; i >= 0; i--)
             {
                 var unit = units[i].Unit;
@@ -654,6 +657,7 @@ namespace WotR.Testing.Offline
                 var loadedArea = previousLoadedArea;
                 Step("restore the scene loader's current area", () => loadedArea.MakeCurrent());
                 areaLoaded = false;
+                BattleAreaEffects.AreaLoaded = false;
                 previousArea = null;
                 previousLoadedArea = null;
             }
@@ -687,6 +691,7 @@ namespace WotR.Testing.Offline
                 if (ResourcesLibrary.TryGetBlueprint(guid) != null) residue.Add($"temporary blueprint {guid} is still in the blueprint cache");
             baseline = null;
             LastCleanup = new BattleCleanup(Scenario.Name, Generation, Seed, failures, residue);
+            BattleUnitHashes.End();
             BattleWorker.Record(LastCleanup);
             return LastCleanup;
         }

@@ -440,7 +440,8 @@ namespace WotR.Testing.Offline
         private static IEnumerable<MethodBase> TargetMethods()
             => typeof(PhysicsScene).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
                 .Where(m => m.ReturnType == typeof(int) && m.Name.Contains("NonAlloc") && m.Name.EndsWith("_Injected", StringComparison.Ordinal)
-                            && m.Name != "OverlapCapsuleNonAlloc_Internal_Injected" && m.Name != "OverlapSphereNonAlloc_Internal_Injected");
+                            && m.Name != "OverlapCapsuleNonAlloc_Internal_Injected" && m.Name != "OverlapSphereNonAlloc_Internal_Injected"
+                            && m.Name != "OverlapBoxNonAlloc_Internal_Injected");
 
         private static bool Prefix(ref int __result)
         {
@@ -475,6 +476,19 @@ namespace WotR.Testing.Offline
             if (!BattleLoop.Running) return true;
             Boundaries.Hit("physics-scene");
             __result = (layerMask & UnitBounds) != 0 ? OfflineUnitView.OverlapUnitBounds(position, position, radius, results) : 0;
+            return false;
+        }
+
+        /// <summary>
+        /// An oriented box (EntityBoundsHelper.FindUnitsInShape for a ScriptZoneBox, the shape of a wall area): the unit bound
+        /// spheres that reach into the box, as PhysX overlaps a box with a sphere.
+        /// </summary>
+        [HarmonyPatch("OverlapBoxNonAlloc_Internal_Injected"), HarmonyPrefix]
+        private static bool Box(ref Vector3 center, ref Vector3 halfExtents, Collider[] results, ref Quaternion orientation, int mask, ref int __result)
+        {
+            if (!BattleLoop.Running) return true;
+            Boundaries.Hit("physics-scene");
+            __result = (mask & UnitBounds) != 0 ? OfflineUnitView.OverlapUnitBoundsBox(center, halfExtents, orientation, results) : 0;
             return false;
         }
     }

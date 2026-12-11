@@ -49,7 +49,7 @@ namespace WotR.Testing.Offline
         /// (script class, type tree) in component order, with the GameObject's name: what the game's bundle loader returns
         /// as the prefab. Null when the container has no GameObject under that id.
         /// </summary>
-        internal static (string Name, List<(string ClassName, AssetTypeValueField Field)> Components)? ReadPrefabComponents(string bundlePath, string assetId)
+        internal static (string Name, int Layer, List<(string ClassName, AssetTypeValueField Field)> Components)? ReadPrefabComponents(string bundlePath, string assetId)
         {
             var manager = new AssetsManager();
             try
@@ -76,7 +76,7 @@ namespace WotR.Testing.Offline
                             var className = manager.GetExtAsset(file, field["m_Script"]).baseField?["m_ClassName"].AsString;
                             components.Add((className, field));
                         }
-                        return (gameObjectField["m_Name"].AsString, components);
+                        return (gameObjectField["m_Name"].AsString, (int)gameObjectField["m_Layer"].AsUInt, components);
                     }
                 }
                 return null;

@@ -85,3 +85,52 @@ uv run --no-project --python 3.12 --with sb3-contrib==2.4.0 --with gymnasium==1.
   candidates only.
 - The candidates change from step to step, so policies score each candidate from its
   features; a trainer's default network over candidate positions does not fit them.
+
+
+## Fixed scripted teacher
+
+`ScriptedTeacher.cs` ranks the current `BattleObservation.Candidates` without
+reading game objects or future dice. It applies Evil Eye to an enemy without its
+buff, using maximum HP and distance as a threat heuristic; tries one reposition
+per unit per episode (opposite an engaged ally for melee, away from a nearby enemy
+for bow/crossbow users); uses resource-free single-target spells; and focuses
+legal attacks on the lowest-HP enemy. Any-point moves are filled from that
+candidate and validated by `Step`. Rejected batches try the next alternatives;
+rejection is never recorded as successful execution. These are simple heuristics,
+not proofs of optimal threat, weapon reach or flanking.
+
+Run a fixed local comparison with the game's AI (Windows and installed game inputs):
+
+```powershell
+pwsh -NoProfile -File examples/training/Measure-ScriptedTeacher.ps1 -Episodes 200 -Seed 1001
+```
+
+The fixture uses a level-5 fighter and DLC3 level-8 sorcerer against three
+Deskari cultists, Core difficulty, on the Kenabres navigation mesh. Both arms use
+the same roster and the game's `Character_Brain` / `WizardPregen_Brain`; only
+control changes. Native player-party AI does not act on player turns in 2.7.0,
+so **both arms use real-time combat**. Reported rounds are elapsed game seconds
+/ 6, not turn-based turn counts. The sorcerer preset has some at-will spells,
+including Magic Missile, in addition to its spellbook; actual slot/resource
+consumption is measured. This roster does not exercise the Evil Eye branch.
+
+Output goes to a new directory under `artifacts/`:
+
+- `teacher.episodes.jsonl` and `game-ai.episodes.jsonl`: each attempted seed,
+  outcome or failure, time, finite resource consumption, selected actions and
+  commands the game actually reported as acted.
+- `teacher.demonstrations.jsonl`: schema 1, `seed`, `step`, full pre-action
+  `observation`, accepted `action` batch and the resulting `decision`. Only
+  normally completed episodes with successful cleanup are exported, including
+  losses. Point actions carry the filled point. The schema uses camel-case C#
+  observation fields; it is not the existing Gym feature-array replay format.
+- `*.rejections.jsonl`: refused actions and reasons, separate from demonstrations.
+- `summary.json`: victory rate with a 95% Wilson interval, invalid counts,
+  resource consumption, average duration and action distributions. Resource-free
+  attacks/spells and the game's `Free` action type are reported separately.
+
+The native AI arm runs the game's controller directly and records its command
+notifications. It does not substitute a hand-written attack policy. Observations
+include full enemy state, so these are privileged-information demonstrations.
+The driver refuses to overwrite an existing output directory; it never installs
+mods, starts the player, or uploads data. Keep reports and demonstrations local.

@@ -104,6 +104,7 @@ namespace WotR.Testing.Offline
             previousCamera = game.CameraController;
             previousBoundsScene = game.EntityBoundsController.Scene;
             previousBoundsPhysicsScene = game.EntityBoundsController.PhysicsScene;
+            BattleClock.Restart();
             Running = true;
             LoadingProcessStandIn.Install();
             MainThreadDispatcherStandIn.Install();

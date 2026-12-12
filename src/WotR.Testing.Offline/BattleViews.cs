@@ -71,6 +71,7 @@ namespace WotR.Testing.Offline
         private static readonly Dictionary<object, float> Radii = new(ReferenceComparer.Instance);
         private static readonly Dictionary<object, List<Vector3>> LinePositions = new(ReferenceComparer.Instance);
         private static readonly Dictionary<object, StandIn> Detached = new(ReferenceComparer.Instance);
+        private static readonly Dictionary<object, int> Layers = new(ReferenceComparer.Instance);
 
         // The game's Unity reads an object as live when its native pointer is not zero; == and Equals then compare
         // references, so every stand-in stays a distinct object. GetInstanceID would read behind the pointer at an offset
@@ -131,6 +132,7 @@ namespace WotR.Testing.Offline
         {
             var standIn = new StandIn { Prefab = prefab, Mapper = UnityAssetMapper.Detached() };
             standIn.GameObject = CreateGameObject(standIn);
+            if (prefab?.Layer is { } layer) Layers[standIn.GameObject] = layer;
             var view = (UnitEntityView)Create(UnitViewPrefab.ViewType(prefab.ViewClass), standIn, standIn.GameObject, null);
             if (prefab.View is { } viewField) CopySerialized(standIn, viewField, view);
             if (prefab.ReplacesCorpulence) CorpulenceField.SetValue(view, prefab.SerializedCorpulence);
@@ -330,6 +332,7 @@ namespace WotR.Testing.Offline
                 Enabled.Remove(part);
                 Active.Remove(part);
                 LinePositions.Remove(part);
+                Layers.Remove(part);
                 MarkDead(part);
             }
         }
@@ -376,7 +379,20 @@ namespace WotR.Testing.Offline
             return standIn.GameObject;
         }
 
-        /// <summary>Releases a view object from <see cref="CreateDetachedObject"/>; false for any other object.</summary>
+        /// <summary>
+        /// A view object with components on it that the game's code makes for itself (an area effect's view and its shape),
+        /// as <see cref="CreateDetachedObject(Vector3, Quaternion)"/>; the components sit on the object and read its
+        /// transform, and are released with it (<see cref="ReleaseDetachedObject"/>).
+        /// </summary>
+        internal static (GameObject Object, Component[] Components) CreateDetachedObject(Vector3 position, Quaternion rotation, params Type[] components)
+        {
+            var gameObject = CreateDetachedObject(position, rotation);
+            var standIn = DetachedObjects[gameObject];
+            var created = components.Select(type => (Component)Create(type, standIn, gameObject, standIn.Transform)).ToArray();
+            return (gameObject, created);
+        }
+
+        /// <summary>Releases a view object from <see cref="CreateDetachedObject(Vector3, Quaternion)"/>; false for any other object.</summary>
         internal static bool ReleaseDetachedObject(GameObject gameObject)
         {
             if (gameObject is null || !DetachedObjects.TryGetValue(gameObject, out var standIn)) return false;
@@ -412,6 +428,13 @@ namespace WotR.Testing.Offline
         /// <summary>The points of a stand-in line renderer, or null for any other line renderer.</summary>
         internal static List<Vector3> LinePoints(LineRenderer line)
             => line is not null && LinePositions.TryGetValue(line, out var points) ? points : null;
+
+        /// <summary>The layer of a unit stand-in's GameObject: its prefab's; false for any other object or without the prefab.</summary>
+        internal static bool TryGetLayer(GameObject gameObject, out int layer)
+        {
+            layer = 0;
+            return gameObject is not null && Layers.TryGetValue(gameObject, out layer);
+        }
 
         /// <summary>The stand-in GameObject a stand-in component sits on, or null for any other component.</summary>
         internal static GameObject ComponentGameObject(Component component)
@@ -461,8 +484,16 @@ namespace WotR.Testing.Offline
             else WrittenPositions[transform] = (position, unit.Position);
         }
 
+        /// <summary>
+        /// A stand-in component's transform: the transform of its object, and for a stand-in's Transform itself, as Unity's
+        /// Component.transform of a Transform is that Transform.
+        /// </summary>
         internal static Transform ComponentTransform(Component component)
-            => component is not null && ComponentTransforms.TryGetValue(component, out var transform) ? transform : null;
+        {
+            if (component is null) return null;
+            if (ComponentTransforms.TryGetValue(component, out var transform)) return transform;
+            return component is Transform own && GameObjects.ContainsKey(own) ? own : null;
+        }
 
         internal static bool TryGetEnabled(UnityEngine.Object component, out bool enabled) => Enabled.TryGetValue(component, out enabled);
 
@@ -489,6 +520,26 @@ namespace WotR.Testing.Offline
                 // Unity's physics leaves out disabled colliders and colliders on inactive GameObjects.
                 if (!IsActiveAndEnabled(pair.Key)) continue;
                 if ((center - closest).magnitude <= radius + Radii[pair.Key]) results[count++] = (Collider)pair.Key;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// The unit bound spheres that reach into an oriented box: a sphere overlaps the box when the box's closest point to
+        /// its center, found in the box's own space, is within its radius. Disabled colliders are left out, as in Unity.
+        /// </summary>
+        internal static int OverlapUnitBoundsBox(Vector3 center, Vector3 halfExtents, Quaternion orientation, Collider[] results)
+        {
+            var count = 0;
+            var inverse = Quaternion.Inverse(orientation);
+            foreach (var pair in BoundsColliders)
+            {
+                if (count >= results.Length) break;
+                if (!IsActiveAndEnabled(pair.Key)) continue;
+                var local = inverse * (StoredPositions[ComponentTransforms[pair.Key]] - center);
+                var closest = new Vector3(Mathf.Clamp(local.x, -halfExtents.x, halfExtents.x), Mathf.Clamp(local.y, -halfExtents.y, halfExtents.y),
+                    Mathf.Clamp(local.z, -halfExtents.z, halfExtents.z));
+                if ((local - closest).magnitude <= Radii[pair.Key]) results[count++] = (Collider)pair.Key;
             }
             return count;
         }
@@ -584,6 +635,16 @@ namespace WotR.Testing.Offline
 
         [HarmonyPatch(typeof(Renderer), "set_enabled"), HarmonyPrefix]
         private static bool SetRendererEnabled(Renderer __instance, bool value) => !OfflineUnitView.TrySetEnabled(__instance, value);
+
+        /// <summary>A unit stand-in's GameObject is on its prefab's layer, as the object Instantiate makes from the prefab.</summary>
+        [HarmonyPatch(typeof(GameObject), "get_layer"), HarmonyPrefix]
+        private static bool GetLayer(GameObject __instance, ref int __result)
+        {
+            if (!OfflineUnitView.TryGetLayer(__instance, out var layer)) return true;
+            Boundaries.Hit("unit-view-stand-in");
+            __result = layer;
+            return false;
+        }
 
         [HarmonyPatch(typeof(GameObject), "get_activeSelf"), HarmonyPrefix]
         private static bool GetActiveSelf(GameObject __instance, ref bool __result) => !OfflineUnitView.TryGetActive(__instance, out __result);
@@ -710,10 +771,14 @@ namespace WotR.Testing.Offline
     internal static class StandInAttachPatches
     {
         [HarmonyPatch(nameof(EntityViewBase.AttachToData)), HarmonyPrefix]
-        private static bool AttachToData(EntityViewBase __instance, EntityDataBase data) => !OfflineUnitView.TryAttachToData(__instance, data);
+        private static bool AttachToData(EntityViewBase __instance, EntityDataBase data)
+            => !BattleAreaEffects.TryAttachToData(__instance, data)
+                && !OfflineUnitView.TryAttachToData(__instance, data);
 
         [HarmonyPatch(nameof(EntityViewBase.DetachFromData)), HarmonyPrefix]
-        private static bool DetachFromData(EntityViewBase __instance) => !OfflineUnitView.TryDetachFromData(__instance);
+        private static bool DetachFromData(EntityViewBase __instance)
+            => !BattleAreaEffects.TryDetachFromData(__instance)
+                && !OfflineUnitView.TryDetachFromData(__instance);
     }
 
     /// <summary>
@@ -1012,6 +1077,27 @@ namespace WotR.Testing.Offline
         private static bool SetRotation(Transform __instance, ref Quaternion value)
             => !OfflineUnitView.TrySetStoredRotation(__instance, value) && OfflineUnitView.TransformOwner(__instance) is null;
 
+        /// <summary>
+        /// A point in a stand-in view object's space as a point of the world, as Unity's Transform.TransformPoint gives it for
+        /// an object without a parent and with scale one: its rotation, then its position.
+        /// </summary>
+        [HarmonyPatch("TransformPoint_Injected"), HarmonyPrefix]
+        private static bool TransformPoint(Transform __instance, ref Vector3 position, ref Vector3 ret)
+        {
+            if (!OfflineUnitView.TryGetStoredPosition(__instance, out var origin) || !OfflineUnitView.TryGetStoredRotation(__instance, out var rotation)) return true;
+            ret = origin + rotation * position;
+            return false;
+        }
+
+        /// <summary>A point of the world in a stand-in view object's space, as Unity's Transform.InverseTransformPoint gives it.</summary>
+        [HarmonyPatch("InverseTransformPoint_Injected"), HarmonyPrefix]
+        private static bool InverseTransformPoint(Transform __instance, ref Vector3 position, ref Vector3 ret)
+        {
+            if (!OfflineUnitView.TryGetStoredPosition(__instance, out var origin) || !OfflineUnitView.TryGetStoredRotation(__instance, out var rotation)) return true;
+            ret = Quaternion.Inverse(rotation) * (position - origin);
+            return false;
+        }
+
         /// <summary>A stand-in view object turns to look at the point, as Unity's Transform.LookAt turns its transform.</summary>
         [HarmonyPatch("Internal_LookAt_Injected"), HarmonyPrefix]
         private static bool LookAt(Transform __instance, ref Vector3 worldPosition, ref Vector3 worldUp)
@@ -1072,6 +1158,29 @@ namespace WotR.Testing.Offline
         {
             get => timeScale;
             set => timeScale = value < 0f ? timeScale : value;
+        }
+
+        /// <summary>
+        /// Frame numbers a battle starts from are multiples of this (2520, divisible by every number up to 10), so a frame
+        /// is the same in every cycle of a few frames in every battle, such as the one in five on which a unit notices a
+        /// friend (<c>UnitMemoryController</c>).
+        /// </summary>
+        internal const int StartFramePeriod = 2520;
+
+        /// <summary>
+        /// A battle starts its game loop: Unity's clock starts where the first battle of a process starts it, real time,
+        /// time and unscaled time at 0 and the time scale at 1, so no battle depends on the ones a process ran before. The
+        /// frame count goes on to the next multiple of <see cref="StartFramePeriod"/> instead of starting again, so a
+        /// per-frame cache from an earlier battle never reads as up to date.
+        /// </summary>
+        internal static void Restart()
+        {
+            frameNumber = (frameNumber / StartFramePeriod + 1) * StartFramePeriod;
+            realTime = 0;
+            unscaledTime = 0;
+            time = 0;
+            timeScale = 1f;
+            deltaTime = FrameSeconds;
         }
 
         /// <summary>The start of a Unity frame: the clock advances before any Update runs.</summary>

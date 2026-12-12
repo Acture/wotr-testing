@@ -30,11 +30,12 @@ namespace WotR.Testing.Offline
         private readonly List<(string ClassName, AssetTypeValueField Field)> components;
         private readonly float? corpulence;
 
-        private UnitViewPrefab(string assetId, string bundle, string name, List<(string, AssetTypeValueField)> components)
+        private UnitViewPrefab(string assetId, string bundle, string name, int layer, List<(string, AssetTypeValueField)> components)
         {
             AssetId = assetId;
             Bundle = bundle;
             Name = name;
+            Layer = layer;
             this.components = components;
             Source = "prefab";
         }
@@ -44,11 +45,15 @@ namespace WotR.Testing.Offline
             AssetId = prefab?.AssetId;
             Bundle = prefab?.Bundle;
             Name = prefab?.Name;
+            Layer = prefab?.Layer;
             components = prefab?.components ?? new List<(string, AssetTypeValueField)>();
             Size = size;
             this.corpulence = corpulence;
             Source = source;
         }
+
+        /// <summary>The serialized GameObject layer, or null when the prefab is unavailable.</summary>
+        internal int? Layer { get; }
 
         /// <summary>The corpulence overrides of the battle being built or run.</summary>
         internal static IReadOnlyDictionary<Size, float> Overrides { get; private set; } = None;
@@ -183,7 +188,7 @@ namespace WotR.Testing.Offline
                 var read = UnityAssetMapper.ReadPrefabComponents(path, assetId);
                 var prefab = read is not { } found || !found.Components.Any(c => ViewType(c.ClassName) != null)
                     ? null
-                    : new UnitViewPrefab(assetId, bundle, found.Name, found.Components);
+                    : new UnitViewPrefab(assetId, bundle, found.Name, found.Layer, found.Components);
                 Cache[assetId] = prefab;
                 return prefab;
             }

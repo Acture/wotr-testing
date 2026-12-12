@@ -85,3 +85,122 @@ uv run --no-project --python 3.12 --with sb3-contrib==2.4.0 --with gymnasium==1.
   candidates only.
 - The candidates change from step to step, so policies score each candidate from its
   features; a trainer's default network over candidate positions does not fit them.
+
+
+## Fixed scripted teacher
+
+`ScriptedTeacher.cs` ranks the current `BattleObservation.Candidates` without
+reading game objects or future dice. It applies Evil Eye to an enemy without its
+buff, using maximum HP and distance as a threat heuristic; tries one reposition
+per unit per episode (opposite an engaged ally for melee, away from a nearby enemy
+for bow/crossbow users); uses resource-free single-target spells; and focuses
+legal attacks on the lowest-HP enemy. Any-point moves are filled from that
+candidate and validated by `Step`. Rejected batches try the next alternatives;
+rejection is never recorded as successful execution. These are simple heuristics,
+not proofs of optimal threat, weapon reach or flanking.
+
+Run a fixed local comparison with the game's AI (Windows and installed game inputs):
+
+```powershell
+pwsh -NoProfile -File examples/training/Measure-ScriptedTeacher.ps1 -Episodes 200 -Seed 1001
+```
+
+The fixture uses a level-5 fighter and DLC3 level-8 sorcerer against three
+Deskari cultists, Core difficulty, on the Kenabres navigation mesh. Both arms use
+the same roster and the game's `Character_Brain` / `WizardPregen_Brain`; only
+control changes. Native player-party AI does not act on player turns in 2.7.0,
+so **both arms use real-time combat**. Reported rounds are elapsed game seconds
+/ 6, not turn-based turn counts. The sorcerer preset has some at-will spells,
+including Magic Missile, in addition to its spellbook; actual slot/resource
+consumption is measured. This roster does not exercise the Evil Eye branch.
+
+Output goes to a new directory under `artifacts/`:
+
+- `teacher.episodes.jsonl` and `game-ai.episodes.jsonl`: each attempted seed,
+  outcome or failure, time, finite resource consumption, selected actions and
+  commands the game actually reported as acted.
+- `teacher.demonstrations.jsonl`: schema 1, `seed`, `step`, full pre-action
+  `observation`, accepted `action` batch and the resulting `decision`. Only
+  normally completed episodes with successful cleanup are exported, including
+  losses. Point actions carry the filled point. The schema uses camel-case C#
+  observation fields; it is not the existing Gym feature-array replay format.
+- `*.rejections.jsonl`: refused actions and reasons, separate from demonstrations.
+- `summary.json`: victory rate with a 95% Wilson interval, invalid counts,
+  resource consumption, average duration and action distributions. Resource-free
+  attacks/spells and the game's `Free` action type are reported separately.
+
+The native AI arm runs the game's controller directly and records its command
+notifications. It does not substitute a hand-written attack policy. Observations
+include full enemy state, so these are privileged-information demonstrations.
+The driver refuses to overwrite an existing output directory; it never installs
+mods, starts the player, or uploads data. Keep reports and demonstrations local.
+
+## Evil Eye encounter and behavior cloning
+
+`EvilEyeBenchmark` uses two level-5 fighters and the level-8 Ember witch preset
+against one elite cultist on Core, in real time. The witch starts with no finite
+spell slots: the setup spends spontaneous slots through the game's spellbook API.
+She retains her crossbow, cantrips, hexes and consumables. Default enemy base stats
+are AC 25, HP 19, Strength 20 and Will 30; with the preset's modifiers these are
+AC 31, HP 30, Strength 22 and Will 32 on game 2.7.0. The witch's Evil Eye reduces
+AC by 4. Successful saves shorten its duration through the game's own rules.
+
+```powershell
+pwsh -NoProfile -File examples/training/Measure-EvilEye.ps1 -Episodes 200 -Seed 5001
+```
+
+The default comparison runs `eye`, `no-eye` and `game-ai` with identical units and
+seeds. `eye` refreshes the AC hex when absent and the witch's standard action is
+available, and waits between casts; both fighters focus legal basic attacks on
+the enemy. `no-eye` uses basic attacks for all three. `game-ai` enables the actual
+preset brains, including their own choice of abilities and items. It neither
+adds an Evil Eye rule to those brains nor substitutes a scripted policy.
+`-EnemyBaseAC`, `-EnemyBaseHP` and `-EnemyBaseStrength` change the encounter for
+calibration. Freeze these settings before evaluating fresh seeds.
+
+Each policy writes `*.episodes.jsonl`. Failed, truncated and dirty episodes stay
+separate from victories and losses. A battle has a 360-game-second limit. The
+summary includes Wilson 95% intervals, elapsed seconds / 6 as rounds, HP lost,
+finite resources consumed, actual hex commands, episodes using a hex, buff
+applications, and the fraction of game time the elite has the AC hex. Coverage
+comes from the game's buff-added/removed events, not sampled observations. `eye` also exports full
+accepted observation/action demonstrations from clean completed episodes,
+including losses. Keep these large, privileged-state datasets local.
+
+Train a small clone from one or more clean teacher demonstration files (requires
+PyTorch and NumPy in the selected Python environment):
+
+```powershell
+python examples/training/clone_teacher.py train `
+    --data artifacts/teacher/teacher.demonstrations.jsonl artifacts/eye/eye.demonstrations.jsonl `
+    --output artifacts/clone/model.pt --epochs 18 --device cpu
+python examples/training/clone_teacher.py serve --model artifacts/clone/model.pt
+```
+
+While that loopback service runs, evaluate the clone in another terminal:
+
+```powershell
+pwsh -NoProfile -File examples/training/Measure-EvilEye.ps1 `
+    -Policies bc -Episodes 200 -Seed 1000001 -BcPort 18942
+```
+
+The model has a two-layer, width-48, four-head entity Transformer and a shared
+candidate scoring MLP with ability embeddings. It trains by cross-entropy;
+there is no value head, PPO, search or future-state input. It excludes switches
+and arbitrary ground-point actions, counts skipped continuous demonstrations,
+and rejects ambiguous candidate labels. Input seeds divisible by five form the
+validation split; the remainder train. Use entirely new seeds for the final
+closed-loop evaluation. The model report records the split, skipped examples,
+validation accuracy, training duration and GPU memory. The saved model is the
+last epoch. Training uses two CPU threads; `--device cuda` enables a small GPU
+allocation when available. Serving uses CPU inference with one PyTorch thread.
+
+The benchmark compares clone actions with the scripted teacher on the clone's
+own visited states. This agreement includes waits, and is distinct from
+validation accuracy on recorded demonstrations. Reports also count actual hex
+use and coverage; high imitation accuracy alone does not establish win rate.
+The model uses full enemy state and an explicit AC-hex feature, so this is a
+small warm-start experiment, not a general tactical agent or player validation.
+The native AI's command schedule differs from the three-second scripted/clone
+decision interval. Seed-matched battles do not force the same random draws once
+policies take different actions.

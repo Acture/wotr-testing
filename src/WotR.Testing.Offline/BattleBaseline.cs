@@ -69,6 +69,7 @@ namespace WotR.Testing.Offline
         private object barkPlayer;
         private object clickEvents;
         private int detachedStandIns;
+        private int areaEffectViews;
         private int ruleStack;
         private int randomSeed;
         private long randomCalls;
@@ -162,6 +163,7 @@ namespace WotR.Testing.Offline
                 barkPlayer = BarkPlayerStandIn.Current,
                 clickEvents = Game.Instance.ClickEventsController,
                 detachedStandIns = OfflineUnitView.DetachedCount,
+                areaEffectViews = BattleAreaEffects.Count,
                 ruleStack = Rulebook.CurrentContext.StackSize,
                 randomSeed = GameRandom.Seed,
                 randomCalls = GameRandom.CallsSinceInit,
@@ -236,6 +238,7 @@ namespace WotR.Testing.Offline
             if (!ReferenceEquals(barkPlayer, after.barkPlayer)) residue.Add("Game.UI.BarkManager changed");
             if (!ReferenceEquals(clickEvents, after.clickEvents)) residue.Add("Game.ClickEventsController changed");
             Value(residue, "presentation stand-ins", detachedStandIns, after.detachedStandIns);
+            Value(residue, "area effect view stand-ins", areaEffectViews, after.areaEffectViews);
             Value(residue, "rulebook event stack", ruleStack, after.ruleStack);
             Value(residue, "game RNG seed", randomSeed, after.randomSeed);
             Value(residue, "game RNG calls since init", randomCalls, after.randomCalls);

@@ -1,6 +1,7 @@
 """Mixed scenarios keep paired seeds, clean outcomes, and harmful choices separate."""
 
 import importlib
+import importlib.util
 import json
 import sys
 import tempfile
@@ -60,7 +61,7 @@ class MixedTests(unittest.TestCase):
 		self.assertGreater(min(train), c["calibration"]["limit"])
 		self.assertEqual(len(train), sum(j["episodes"] for j in demos))
 		for f in c["families"]:
-			settings = dict(f, rescue=c["rescue"])
+			settings = f
 			quota = (
 				sum(j["episodes"] for j in demos if j["family"] == settings)
 				- c["synthesis"]["reserve"]
@@ -78,14 +79,7 @@ class MixedTests(unittest.TestCase):
 				self.assertGreaterEqual(len(set(seeds)), 200)
 				self.assertTrue(train.isdisjoint(seeds))
 
-	def test_historical_config_preserves_original_jobs(self):
-		del self.config["rescue"]
-		for stage in ("synthesis", "evaluation"):
-			for job in mixed_eye.plan(self.config, stage):
-				self.assertIn(job["family"], self.config["families"])
-				self.assertNotIn("rescue", job["family"])
-
-	def test_dagger_reuses_only_synthesis_seeds_for_rescue_rollouts(self):
+	def test_dagger_replays_the_same_training_mixture(self):
 		def pool(jobs):
 			return {s for j in jobs for s in range(j["seed"], j["seed"] + j["episodes"])}
 
@@ -93,12 +87,11 @@ class MixedTests(unittest.TestCase):
 		jobs = mixed_eye.aggregation_jobs(self.config)
 		self.assertTrue(all(j["demo"] and j["policy"] == "bc" for j in jobs))
 		self.assertEqual(len({j["key"] for j in jobs}), len(jobs))
-		self.assertEqual({j["family"]["name"] for j in jobs}, {"fallSplit", "fallTwins"})
-		self.assertEqual(pool(j for j in jobs if j["family"]["twoFighters"]), pool(demos))
 		self.assertEqual(
-			pool(j for j in jobs if not j["family"]["twoFighters"]),
-			pool(j for j in demos if j["family"]["name"] == "fallSplit"),
+			[(j["family"], j["seed"], j["episodes"]) for j in jobs],
+			[(j["family"], j["seed"], j["episodes"]) for j in demos],
 		)
+		self.assertTrue(all(j["miningGap"] == self.config["training"]["miningGap"] for j in jobs))
 		self.assertTrue(pool(jobs).isdisjoint(pool(mixed_eye.plan(self.config, "evaluation"))))
 
 	def test_dagger_preserves_teacher_labels_and_excludes_holdout_seeds(self):
@@ -108,11 +101,12 @@ class MixedTests(unittest.TestCase):
 			step=3,
 			policy="adaptive",
 			observation=dict(
-				scenario=job["family"]["name"], units=[dict(id="witch", commandable=True)]
+				scenario=job["family"]["name"],
+				units=[dict(id=u, commandable=True) for u in ("witch", "guard", "fighter")],
 			),
-			context=dict(routes={"fighter": {"fighter2": {"stalled": True}}}),
-			action=[dict(unit="witch", kind="UseAbility")],
-			executed=[dict(unit="witch", kind="Wait")],
+			allyGaps=[-0.25, job["miningGap"] + 1, None],
+			action=[dict(unit=u, kind="UseAbility") for u in ("witch", "guard", "fighter")],
+			executed=[dict(unit=u, kind="Wait") for u in ("witch", "guard", "fighter")],
 		)
 		with (
 			tempfile.TemporaryDirectory() as temp,
@@ -124,11 +118,33 @@ class MixedTests(unittest.TestCase):
 			labels = out / "bc.demonstrations.jsonl"
 			labels.write_text("".join(json.dumps(dict(annotation, seed=s)) + "\n" for s in (1, 5)))
 			data = mixed_eye.aggregate(directory, [job], "checkpoint")
-			self.assertEqual(json.loads(data.read_text()), dict(annotation, seed=1))
+			saved = json.loads(data.read_text())
+			self.assertEqual(saved["seed"], 1)
+			self.assertEqual(saved["action"], [dict(unit="witch", kind="UseAbility")])
+			self.assertEqual(saved["executed"], [dict(unit="witch", kind="Wait")])
+			self.assertEqual(saved["allyGaps"], [-0.25])
 			manifest = json.loads(data.with_suffix(".json").read_text())
 			self.assertEqual(manifest["sha256"], mixed_eye.digest(data))
 			self.assertEqual(manifest["counts"]["corrections"], 1)
-			self.assertEqual(manifest["counts"]["stalled"], 1)
+			self.assertEqual(manifest["counts"]["harmful_at_or_above_safe"], 1)
+
+	@unittest.skipUnless(importlib.util.find_spec("torch"), "CPU PyTorch is optional")
+	def test_ally_gap_and_loss_include_wait_and_ignore_padding(self):
+		clone = importlib.import_module("clone_teacher")
+		torch = clone.torch
+		wait = clone.KINDS.index("Wait")
+		features = torch.zeros((2, 3, clone.CANDIDATE_FEATURES))
+		features[:, 0, wait] = 1
+		features[0, 2, clone.HARMFUL_ALLY] = 1
+		labels = torch.tensor([1, 0])
+		logits = torch.tensor([[0.0, 3, 3.25], [4, 0, 0]], requires_grad=True)
+		rows = [(None, features[0].tolist()), (None, features[1, :1].tolist())]
+		self.assertEqual(clone.score_gaps(logits, rows), [-0.25, None])
+		self.assertEqual(logits.argmax(1).tolist(), [2, 0])
+		loss = clone.ally_ranking_loss(logits, features, labels, 5)
+		self.assertEqual(loss.item(), 8.25 / 2)
+		loss.backward()
+		self.assertEqual(logits.grad.tolist(), [[-0.5, 0, 0.5], [0, 0, 0]])
 
 	def test_overlapping_seeds_and_fractional_episodes_fail(self):
 		self.config["synthesis"]["episodes"] = 13

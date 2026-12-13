@@ -174,7 +174,8 @@ The fighter preset gains three fighter levels and keeps its three quick-slot
 potions. Each witch gets eight witch levels and prepares her daily slots from
 the game's witch list. The choices include cures, Ear-Piercing Scream,
 Boneshaker, Heroism and Greater False Life. The elite has temporary Haste
-and Fast Healing 2 (5 against two fighters). Regular encounters also use
+and Fast Healing 2 (5 against two fighters). Both two-fighter encounters
+use 200 base enemy HP on the open layout. Regular encounters also use
 the game's Spell Resistance 19 feature. Racial modifiers can vary by seed.
 
 | Family | Party and opening | Share of demonstrations |
@@ -188,6 +189,14 @@ the game's Spell Resistance 19 feature. Racial modifiers can vary by seed.
 | `lowFresh` | Split with elite base HP reduced from 144 to 75 | 10% |
 | `highHit` | Split with 74 damage at entry | 10% |
 | `lowHit` | Split with both changes | 10% |
+
+The mixed fixture translates the entire formation on the KenabresBurning
+mesh by 7.5 m in X and −9 m in Z. The witch coordinates in the configuration
+are relative to this translation. Every starting position is on walkable
+ground. The elite starts over 2.5 m from the nearest mesh edge. This leaves
+room for the game's standing-obstacle checks. The fixture issues ordinary
+commands and uses the same pathfinding and 30 Hz clock as other offline
+battles. Positions, paths and timing can differ in the client.
 
 For openings with damage the fixture waits for the game to enter combat,
 then calls `RuleDealDamage` once from the elite to the fighter for 101 or 74
@@ -230,35 +239,15 @@ the wait immediately before it. Fighters drink potions at or below 35% HP.
 For a newly unconscious fighter the teacher can replace a running order
 with a cure. It ranks available potions and spells by estimated time to
 treatment. It uses the gap to reach, speed, standard action cooldown,
-movement restrictions, a busy caster and whether the elite intersects the
-approach. A fighter can walk during potion cooldown. A witch may need to
-deliver a touch after casting. For a potion user outside reach in a standing
-obstacle group, the estimate includes one extra stationary interval if the
-elite blocks the line and the user is closer to the elite than the patient.
-This accounts for a possible failed approach. The estimate never changes
-the game's path, cooldown or settlement.
-
-The `rescue` settings in `mixed_eye.json` control when to reconsider a
-pending approach. Closing by `progressMeters` (0.2 m) resets the timer.
-That exceeds the small initial movement seen on blocked paths. An empty
-path gets `emptyPathSeconds` (1 s) to refill. A nonempty path gets
-`stationarySeconds` (3 s), one normal decision interval. The teacher checks
-at decisions, so detection may come later. It leaves an action that has
-started or reached range alone.
+movement restrictions and whether the caster is busy. A fighter can walk
+during potion cooldown. A witch may need to deliver a touch after casting.
 
 The observation groups approaches by patient and actor in `context.routes`.
-Each pending cure has its own timer, including simultaneous orders for the
-same patient and the delivery of an already cast touch. The teacher waits
-while any rescuer is making progress on a downed fighter. On a stall, it
-asks the blocked actor to attack the elite if possible. If another cure is
-needed it selects a legal alternative. When all approaches have failed the
-party keeps fighting. For that casualty the teacher can retry a failed
-actor's route when the approach bearing differs by `retryAngleDegrees`
-(30 degrees) or the elite or patient has moved by `obstacleChangeMeters`
-(1 m) from the recorded failure. Recovery clears that patient's history.
-Episode `tactics.stalls` records the actor, patient, bearing, distance,
-time without progress, empty path flag, replacement and first subsequent
-recovery step. A later recovery alone does not identify which action caused it.
+Each entry gives distance, estimated time to treatment and whether a cure
+is already pending, including delivery of an already cast touch. The teacher
+leaves pending cures in place. It can assign a new order when there is no
+pending command from a commandable rescuer. It does not predict whether
+an individual path will succeed.
 
 While a rescue is under way another witch can ward herself or take over
 the attack penalty. After
@@ -280,11 +269,9 @@ and omit path queries to units. The clone scores the available discrete
 commands with the same switches and arbitrary ground points excluded as below.
 It observes Haste, the elite's current command target, recent hex counts,
 changes in consciousness, rescue orders and remaining burst spell uses.
-The mixed clone also observes the patient, available approaches, distance,
-obstruction, obstacle group membership, estimated time, current path
-emptiness, approach and action state, time without progress, failed routes,
-other pending orders and relative time to treatment. It chooses its own
-commands, including whether to change rescuers.
+Each cure candidate sees the patient's available approaches, the actor's
+distance and time estimate, other pending orders and relative time to
+treatment. The clone chooses its own commands.
 The new mixed model omits enemy maximum HP and HP fractions. It receives
 neither the teacher's rush decision nor the encounter name or seed as features.
 The driver takes the first clean decisive fights in seed order, keeping
@@ -296,21 +283,26 @@ five split holds out entire fights for imitation accuracy.
 During `train`, `training.aggregationRounds` sets the number of DAgger
 rounds (0 to 2, default configuration 1). The first learner trains on the
 demonstrations unless you supply an existing checkpoint with
-`--rollout-model path/to/policy.pt`. Each round plays the two-fighter
-knockout on the whole synthesis seed pool and the split knockout on its
-own synthesis seeds. The learner acts. The teacher labels the observed
-states with an unconscious ally. Only clean, decisive training fights
-contribute labels. The driver writes each round to `dagger-N.jsonl`
-with teacher orders in `action` and learner orders in `executed`.
-Its JSON manifest records the rollout checkpoint hash, dataset hash,
-corrections and stall counts. Training starts afresh on the combined
-data after each round. Holdout and evaluation seeds supply no training
-labels.
+`--rollout-model path/to/policy.pt`. The initial learner fits the demonstrations
+with cross-entropy. Each round replays all nine families on their original
+synthesis seeds. The learner acts. For each actor, `allyGaps` records the
+best safe score minus the best harmful ally score, or null when there is
+no comparison. The teacher labels commands within `training.miningGap`
+of a harmful choice, including harmful choices that scored highest.
+Only clean, decisive training fights contribute extra labels. The driver
+writes them to `dagger-N.jsonl` with teacher orders in `action` and learner
+orders in `executed`. The JSON manifest records the checkpoint and dataset
+hashes, corrections and counts of ties and harmful leads.
 
-The trainer samples cures at twice their usual weight and decisions during stalls at six times
-their usual weight. The factors multiply. It uses a score margin against harmful
-friendly targets during training. Inference uses the learned scores without
-blocking those targets.
+The final model trains from scratch on the combined data. Cures retain
+twice their usual sampling weight. A pairwise loss asks the highest
+harmful ally score to fall at least `training.allyMargin` below both
+waiting and the teacher action. Both thresholds default to five score
+units so mining covers the desired separation. The comparison with
+waiting also applies when the teacher chose a different safe action.
+Inference takes the raw argmax. Harmful candidates stay selectable.
+Retrain mixed checkpoints with 51 or 57 entity features after regenerating
+the demonstrations. Their rescue observations have changed.
 
 Before independent evaluation, `freeze.json` records the config, assignments,
 code, fixture and model hashes. Each arm attempts 200 paired seeds per family.

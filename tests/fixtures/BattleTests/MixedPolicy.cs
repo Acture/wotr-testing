@@ -11,9 +11,7 @@ namespace WotR.Testing.BattleTests
     {
         public string Focus { get; private set; }
         public string NewlyDown { get; private set; }
-        public List<RescueStall> Stalls => Rescue.Stalls;
-        internal RescuePlan Rescue { get; }
-        internal MixedPolicy(RescueSettings settings = null) => Rescue = new RescuePlan(settings ?? new RescueSettings());
+        internal RescuePlan Rescue { get; } = new();
         public int ShortArmor { get; private set; }
         public int ShortAttack { get; private set; }
         public int MissedArmor { get; private set; }
@@ -110,7 +108,7 @@ namespace WotR.Testing.BattleTests
             var free = two ? EvilEyeBenchmark.Choose(o, id, "eye") : DualWitchEncounter.Choose(o, id, "full");
             if (policy == "free") return free;
             // During a rush keep the normal healer priorities, but never
-            // cancel a pending treatment or resend someone down a failed route.
+            // cancel a pending treatment.
             var rush = policy == "adaptive" && active.Contains("rush");
             if (policy == "adaptive" && (!rush || Rescue.Handling)
                 && Rescue.Orders.TryGetValue(id, out var order)) return order;
@@ -199,10 +197,6 @@ namespace WotR.Testing.BattleTests
             foreach (var action in chosen.Where(c => c.Kind == BattleActionKind.UseAbility))
             {
                 var slot = o.Unit(action.Unit).Slots.Single(s => s.Id == action.Ability);
-                if (action.Target != null && o.Unit(action.Target).Side == "party" && action.Ability.Contains("Cure"))
-                {
-                    Rescue.Record(o, action);
-                }
                 if (action.Target == "elite" && slot.Blueprint.EndsWith("EvilEyeACAbility", StringComparison.Ordinal))
                     pending[action.Unit] = (true, armorCount);
                 if (action.Target == "elite" && slot.Blueprint.EndsWith("EvilEyeAttackAbility", StringComparison.Ordinal))

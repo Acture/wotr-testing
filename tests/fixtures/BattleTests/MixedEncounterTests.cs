@@ -35,7 +35,11 @@ namespace WotR.Testing.BattleTests
                 Name = "lowHit", Armor = 31, Hp = 75, Strength = 22, Will = 6, Haste = 22, EnemyHaste = 18,
                 WitchX = 47.2f, WitchZ = -65.2f, OpeningDamage = 74, SpellResistance19 = true,
             };
-            using var env = Start(setup, 74794);
+            // Keep the original layout that leaves a concentration check at shutdown.
+            var layout = DualWitchEncounter.Scenario(setup.Armor, setup.Hp, setup.Strength, setup);
+            using var env = BattleEnvironment.Start(layout, 74794, new BattleEnvironmentOptions
+                { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(3) });
+            setup.Prepare(env.Battle);
             var witch = env.Battle.Unit("witch");
             var policy = new MixedPolicy();
             var o = env.Observe();
@@ -46,7 +50,6 @@ namespace WotR.Testing.BattleTests
                 policy.Record(o, actions);
                 var result = env.Step(actions);
                 o = result.Observation;
-                policy.Rescue.AfterStep(o);
                 if (result.Ended) break;
             }
             // Damage in the last frame queued a check for the next tick of the old fight.
@@ -183,46 +186,41 @@ namespace WotR.Testing.BattleTests
         };
 
         [Theory]
-        [InlineData(68009, "fighter2", "witch")]
-        [InlineData(68010, "fighter2", "witch")]
-        [InlineData(68002, "fighter", "fighter2")]
-        [InlineData(68003, "fighter2", "fighter")]
-        public void RescueKeepsTheFasterApproachInEitherDirection(int seed, string patient, string rescuer)
+        [InlineData(false, 47.2f, -65.2f)]
+        [InlineData(false, 51f, -67f)]
+        [InlineData(true, 44f, -68f)]
+        public void MixedOpeningsFitOnTheWalkableMesh(bool two, float x, float z)
         {
             game.RequireGame();
-            var p = new MixedPolicy();
-            var fall = RunToRecovery(CrowdedMelee(), seed, p);
-            Assert.Equal(patient, fall.Target);
-            Assert.Equal(0, fall.Response);
-            Assert.Equal(rescuer, fall.Responder);
-            Assert.NotNull(fall.CureAct);
-            Assert.True(fall.HealEffect >= fall.CureAct);
-            Assert.True(fall.Recovered >= fall.HealEffect);
-            Assert.Empty(p.Stalls);
+            var setup = Opening(0, two);
+            setup.WitchX = x;
+            setup.WitchZ = z;
+            using var env = Start(setup);
+            foreach (var member in env.Battle.Units)
+            {
+                var unit = member.Unit;
+                Assert.True(Kingmaker.View.ObstacleAnalyzer.IsPointInsideNavMesh(unit.Position), member.Id);
+                var agent = unit.View.AgentASP;
+                Assert.DoesNotContain(agent.NavmeshContacts ?? new(), c => c.Distance < unit.Corpulence);
+            }
         }
 
         [Theory]
         [InlineData(68009, "fighter")]
         [InlineData(68010, "fighter")]
         [InlineData(64591, "fighter2")]
-        public void AStalledPotionOrderHandsOffToALegalCure(int seed, string fighter)
+        public void AFrontLinePotionReachesThePatientWithoutAnotherOrder(int seed, string fighter)
         {
             game.RequireGame();
-            var p = new MixedPolicy();
-            var fall = RunToRecovery(CrowdedMelee(), seed, p, fighter);
+            var fall = RunToRecovery(CrowdedMelee(), seed, fighter);
             Assert.Equal(fighter, fall.Responder);
-            var stall = Assert.Single(p.Stalls);
-            Assert.Equal(fighter, stall.Unit);
-            Assert.True(stall.EmptyPath);
-            Assert.True(stall.Distance > 1.61);
-            Assert.Equal("witch", stall.Replacement);
-            Assert.True(stall.RecoveredStep > stall.Step);
+            Assert.Equal(0, fall.Response);
             Assert.True(fall.HealEffect >= fall.CureAct);
             Assert.True(fall.Recovered >= fall.HealEffect);
         }
 
         [Fact]
-        public void TwoCuresForTheSamePatientHaveIndependentProgress()
+        public void TwoPendingCuresForTheSamePatientAreBothVisible()
         {
             game.RequireGame();
             var setup = Opening(101);
@@ -246,27 +244,7 @@ namespace WotR.Testing.BattleTests
             }
         }
 
-        [Fact]
-        public void TwoFailedApproachesDoNotSendTheOriginalHealerBack()
-        {
-            game.RequireGame();
-            var p = new MixedPolicy();
-            RunToRecovery(CrowdedMelee(), 64524, p, "fighter");
-            Assert.True(p.Stalls.Count >= 2);
-            Assert.Equal("witch", p.Stalls[0].Replacement);
-            Assert.Equal("witch", p.Stalls[1].Unit);
-            Assert.Null(p.Stalls[1].Replacement);
-        }
-
-        [Fact]
-        public void InvalidRetryGeometryFailsBeforeTheFirstOrder()
-        {
-            Assert.Throws<ArgumentException>(() => new MixedPolicy(new RescueSettings { RetryAngleDegrees = 0 }));
-            Assert.Throws<ArgumentException>(() => new MixedPolicy(new RescueSettings { ObstacleChangeMeters = 0 }));
-        }
-
-        private static MidfightFall RunToRecovery(MixedEncounter setup, int seed, MixedPolicy p = null,
-            string firstPotion = null)
+        private static MidfightFall RunToRecovery(MixedEncounter setup, int seed, string firstPotion = null)
         {
             using var env = Start(setup, seed);
             var o = env.Observe();
@@ -275,7 +253,7 @@ namespace WotR.Testing.BattleTests
             env.Battle.Subscribe(fall);
             Assert.Equal(setup.Schedule(o.Seed).Delay, fall.Delay);
             Assert.InRange(fall.Delay, 9, 15);
-            p ??= new MixedPolicy();
+            var p = new MixedPolicy();
             for (var i = 0; i < 80 && !fall.Recovered.HasValue; i++)
             {
                 o = fall.Advance(env, o, start, () => 3, () => 2);
@@ -288,11 +266,12 @@ namespace WotR.Testing.BattleTests
                         && c.Kind == BattleActionKind.UseAbility && c.Ability.Contains("CureSeriousWoundsCast"));
                     actions = o.Commandable.Select(id => id == firstPotion ? potion : BattleAction.Wait(id)).ToArray();
                 }
+                else if (firstPotion != null && fall.Response.HasValue)
+                    actions = o.Commandable.Select(BattleAction.Wait).ToArray();
                 fall.Record(actions);
                 p.Record(o, actions);
                 var result = env.Step(actions);
                 o = result.Observation;
-                p.Rescue.AfterStep(o);
                 fall.AfterStep(o);
                 if (result.Ended) break;
             }

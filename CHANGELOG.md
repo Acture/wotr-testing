@@ -11,15 +11,17 @@
   decisions and reports paired outcomes, resource use and harmful ally targets.
   The teacher weighs current HP against remaining spells under pressure.
   Seeded mid-fight knockouts test rescue and returning to hex maintenance.
-  Each patient can have several pending cures. The teacher tracks their
-  progress independently and remembers failed approaches until the patient
-  recovers or the geometry changes. The clone learns from the teacher's
-  labels on rescue situations it encounters during play. Reports distinguish
-  stalls, healing orders, effective healing and observed recovery.
+  Mixed encounters start on walkable ground with room for the elite.
+  The two-fighter encounters use 200 base enemy HP on this layout.
+  Each patient can have several pending cures. The teacher leaves them
+  in place. The clone learns from extra labels when a harmful ally choice
+  competes with a safe command. The trainer also ranks waiting above
+  harmful orders. All candidates remain selectable during play.
   Four openings vary enemy HP and opening damage independently. Reports
   separate response times, recovery, coverage, casts, successful Will saves
   and one-round applications.
-  The clone service also accepts earlier mixed, single- and dual-witch weights.
+  Mixed checkpoints with 51 or 57 entity features require fresh
+  demonstrations and retraining. Single- and dual-witch weights still load.
 - Offline battles keep an undelivered spellbook touch alive through combat-exit
   settlement. This fixes a null reference when leaving combat with Touch of
   Fatigue. Reports count deferred disposals under `held-touch-lifetime`.

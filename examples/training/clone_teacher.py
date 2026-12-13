@@ -21,8 +21,8 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
-ENTITY_FEATURES = 57
-CANDIDATE_FEATURES = 37
+ENTITY_FEATURES = 48
+CANDIDATE_FEATURES = 34
 HARMFUL_ALLY = 25
 
 
@@ -51,13 +51,11 @@ def rescue_features(routes: dict, actor: str) -> list[float]:
 	"""Compare approaches to a single patient without passing in a teacher action."""
 	route = routes.get(actor, {})
 	other = [v for k, v in routes.items() if k != actor]
-	available = [v["estimate"] for v in other if not v["failedRoute"] and not v["pending"]]
+	available = [v["estimate"] for v in other if not v["pending"]]
 	gap = min(available) - route["estimate"] if available and route else 0
 	return [
 		float(route.get("pending", False)),
-		float(route.get("failedRoute", False)),
-		float(any(v["pending"] and not v["stalled"] for v in other)),
-		float(any(v["stalled"] for v in other)),
+		float(any(v["pending"] for v in other)),
 		float(bool(available)),
 		float(gap > 0) - float(gap < 0),
 	]
@@ -84,7 +82,7 @@ def encode(
 			(k for k, v in routes.items() if v.get(uid, {}).get("pending")),
 			next((k for k, v in routes.items() if uid in v), None),
 		)
-		team = routes.get(patient, context.get("approaches") or {})
+		team = routes.get(patient, {})
 		approach = team.get(uid, {})
 		# Keep the historical inputs for old checkpoints. In new mixed fights the
 		# elite exposes current HP only, including in the low-health indicator.
@@ -144,15 +142,8 @@ def encode(
 				float(uid in routes or context.get("patient") == uid),
 				float(bool(approach)),
 				approach.get("distance", 0) / 6,
-				float(approach.get("obstructed", False)),
-				float(approach.get("grouped", False)),
 				approach.get("estimate", 0) / 6,
-				float(approach.get("emptyPath", False)),
-				float(approach.get("approaching", False)),
-				float(approach.get("started", False)),
-				min(2, approach.get("stationary", 0) / 3),
-				float(approach.get("stalled", False)),
-				*(rescue_features(team, uid) if routes else [0.0] * 6),
+				*rescue_features(team, uid),
 			]
 		)
 	indices = options(obs, unit)
@@ -164,8 +155,10 @@ def encode(
 		target = units[ids[c["target"]]] if c.get("target") in ids else me
 		ally = target["side"] == me["side"]
 		cure = "Cure" in s.get("blueprint", "")
-		harmful = s.get("effectOnAlly") == "Harmful" or (
-			s.get("effectOnEnemy") == "Harmful" and not cure
+		harmful = (
+			c["kind"] == "Attack"
+			or s.get("effectOnAlly") == "Harmful"
+			or (s.get("effectOnEnemy") == "Harmful" and not cure)
 		)
 		distance = math.hypot(
 			target["position"]["x"] - me["position"]["x"],
@@ -198,7 +191,6 @@ def encode(
 				float(target["id"] == unit),
 				float((c.get("ability") or "").startswith("item:")),
 				*rescue_features(team, unit),
-				float(approach.get("stalled", False)),
 				approach.get("estimate", 0) / 6,
 				float(context.get("newlyDown") == target["id"] and bool(approach)),
 			]
@@ -213,7 +205,12 @@ class Policy(nn.Module):
 		self, vocabulary_size: int, width: int = 48, *, inputs: int = ENTITY_FEATURES
 	) -> None:
 		super().__init__()
-		# New entity features are appended so existing checkpoints can read their prefix.
+		# Single/dual witch and pre-route models use prefixes. Later drafts used
+		# a different rescue schema and must be retrained with new demonstrations.
+		if inputs in (51, 57):
+			raise ValueError(
+				"Obsolete mixed rescue features. Regenerate demonstrations and retrain."
+			)
 		self.entity = nn.Linear(inputs, width)
 		self.candidate_features = {
 			20: 21,
@@ -221,7 +218,6 @@ class Policy(nn.Module):
 			35: 28,
 			36: 28,
 			40: 28,
-			51: 28,
 			ENTITY_FEATURES: CANDIDATE_FEATURES,
 		}[inputs]
 		layer = nn.TransformerEncoderLayer(
@@ -273,6 +269,29 @@ def collate(rows: list[tuple], device: str) -> tuple:
 	)
 
 
+def ally_ranking_loss(logits, features, labels, margin):
+	"""Each harmful order should score below both waiting and the teacher action."""
+	bad = features[..., HARMFUL_ALLY].bool()
+	wait = features[..., KINDS.index("Wait")].bool()
+	positive = logits.gather(1, labels[:, None])
+	# Rows with no wait candidate use only the teacher action.
+	fallback = logits.masked_fill(~wait, torch.inf).amin(1, keepdim=True)
+	threshold = torch.minimum(positive, fallback)
+	violations = nn.functional.relu(logits - threshold + margin).masked_fill(~bad, 0)
+	return violations.amax(1).mean()
+
+
+def score_gaps(logits, rows):
+	"""Best safe minus best harmful score for annotation only. No change to action indices."""
+	result = []
+	for scores, row in zip(logits.tolist(), rows, strict=True):
+		safe, harmful = [], []
+		for score, features in zip(scores, row[1], strict=False):
+			(harmful if features[HARMFUL_ALLY] else safe).append(score)
+		result.append(max(safe) - max(harmful) if safe and harmful else None)
+	return result
+
+
 def train(args: argparse.Namespace) -> None:
 	random.seed(args.seed)
 	np.random.seed(args.seed)
@@ -312,26 +331,13 @@ def train(args: argparse.Namespace) -> None:
 						raise ValueError(f"Teacher action has {len(matches)} matching candidates")
 					label = matches[0]
 					counts[(obs["scenario"], action["kind"])] += 1
-					context = r.get("context") or {}
-					teams = context.get("routes", {}).values() or [context.get("approaches") or {}]
-					stalled = any(a["stalled"] for team in teams for a in team.values())
-					item = (
-						row,
-						label,
-						action["kind"],
-						action.get("ability") or "",
-						r["seed"],
-						stalled,
-					)
+					item = (row, label, action["kind"], action.get("ability") or "")
 					(validation if r["seed"] % 5 == 0 else train_rows).append(item)
 	model = Policy(len(vocab)).to(device)
 	optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
 	frequency = Counter((x[2], "EvilEye" in x[3]) for x in train_rows)
 	weights = [
-		# Handoffs are rare. Sample both the new healer and the relieved unit.
-		(6 if x[5] else 1)
-		* (2 if "Cure" in x[3] else 1)
-		/ math.sqrt(frequency[(x[2], "EvilEye" in x[3])])
+		(2 if "Cure" in x[3] else 1) / math.sqrt(frequency[(x[2], "EvilEye" in x[3])])
 		for x in train_rows
 	]
 	started = time.monotonic()
@@ -347,11 +353,7 @@ def train(args: argparse.Namespace) -> None:
 			logits = model(batch)
 			loss = nn.functional.cross_entropy(logits, labels)
 			if args.ally_margin:
-				# Teach a margin against harmful friendly targets. Inference uses raw scores.
-				bad = batch[1][:, :, HARMFUL_ALLY].bool()
-				positive = logits.gather(1, labels[:, None]).squeeze(1)
-				negative = logits.masked_fill(~bad, -1e9).max(1).values
-				loss = loss + nn.functional.relu(negative - positive + args.ally_margin).mean()
+				loss = loss + ally_ranking_loss(logits, batch[1], labels, args.ally_margin)
 			optimizer.zero_grad()
 			loss.backward()
 			nn.utils.clip_grad_norm_(model.parameters(), 1)
@@ -388,8 +390,6 @@ def train(args: argparse.Namespace) -> None:
 		"parameters": sum(p.numel() for p in model.parameters()),
 		"seconds": time.monotonic() - started,
 		"train_decisions": len(train_rows),
-		"train_stalled": sum(r[5] for r in train_rows),
-		"validation_stalled": sum(r[5] for r in validation),
 		"validation_decisions": len(validation),
 		"seed_split": "seed % 5 == 0 validation; other input seeds training",
 		"seeds": sorted(seeds),
@@ -421,9 +421,15 @@ def serve(args: argparse.Namespace) -> None:
 					for unit in obs["commandable"]
 				]
 				with torch.no_grad():
-					pred = model(collate(rows, "cpu")).argmax(1).tolist() if rows else []
+					logits = model(collate(rows, "cpu")) if rows else torch.empty((0, 0))
+					pred = logits.argmax(1).tolist() if rows else []
 				choices = [row[-1][j] for row, j in zip(rows, pred, strict=True)]
-				self.wfile.write((json.dumps(choices) + "\n").encode("utf-8"))
+				reply = (
+					{"indices": choices, "allyGaps": score_gaps(logits, rows)}
+					if message.get("annotate")
+					else choices
+				)
+				self.wfile.write((json.dumps(reply) + "\n").encode("utf-8"))
 				self.wfile.flush()
 
 	with socketserver.ThreadingTCPServer(("127.0.0.1", args.port), Handler) as server:

@@ -252,7 +252,8 @@ namespace WotR.Testing.BattleTests
             var first = Setting("WOTR_EYE_SEED", 4101);
             var controlled = policy != "game-ai";
             using var episodes = new StreamWriter(Path.Combine(destination, policy + ".episodes.jsonl"), false, new UTF8Encoding(false)) { AutoFlush = true };
-            var annotate = mix != null && policy == "bc" && Setting("WOTR_EYE_ANNOTATE", 0) != 0;
+            var mineGap = Setting("WOTR_EYE_ANNOTATE", 0);
+            var annotate = mix != null && policy == "bc" && mineGap > 0;
             using var demos = compact || (!annotate && policy != teacherPolicy) || Setting("WOTR_EYE_NO_DEMOS", 0) != 0 ? null :
                 new StreamWriter(Path.Combine(destination, policy + ".demonstrations.jsonl"), false, new UTF8Encoding(false)) { AutoFlush = true };
             using var socket = policy == "bc" ? new TcpClient("127.0.0.1", Setting("WOTR_BC_PORT", 18942)) : null;
@@ -285,7 +286,7 @@ namespace WotR.Testing.BattleTests
                         try { mix.Prepare(battle); }
                         catch (RuleSettlementException e) { error = "Opening: " + e; }
                     }
-                    var tactics = mix == null ? null : new MixedPolicy(mix.Rescue);
+                    var tactics = mix == null ? null : new MixedPolicy();
                     var fall = mix?.Schedule(seed);
                     if (fall != null) battle.Subscribe(fall);
                     if (tactics != null) choose = tactics.Choose;
@@ -325,11 +326,20 @@ namespace WotR.Testing.BattleTests
                                     tactics.MissedArmor, tactics.MissedAttack, tactics.NewlyDown, tactics.Rescue.Routes };
                                 var teacher = o.Commandable.Select(id => choose(o, id, teacherPolicy)).ToArray();
                                 BattleAction[] chosen;
+                                double?[] allyGaps = null;
                                 if (policy == "bc")
                                 {
                                     output.WriteLine(context == null ? JsonSerializer.Serialize(o, Json) :
-                                        JsonSerializer.Serialize(new { observation = o, context }, Json));
-                                    var indices = JsonSerializer.Deserialize<int[]>(input.ReadLine() ?? throw new IOException("BC service disconnected"));
+                                        JsonSerializer.Serialize(new { observation = o, context, annotate }, Json));
+                                    var reply = input.ReadLine() ?? throw new IOException("BC service disconnected");
+                                    int[] indices;
+                                    if (annotate)
+                                    {
+                                        using var doc = JsonDocument.Parse(reply);
+                                        indices = doc.RootElement.GetProperty("indices").Deserialize<int[]>();
+                                        allyGaps = doc.RootElement.GetProperty("allyGaps").Deserialize<double?[]>();
+                                    }
+                                    else indices = JsonSerializer.Deserialize<int[]>(reply);
                                     chosen = indices.Select(i => o.Candidates[i]).ToArray();
                                 }
                                 else chosen = policy == teacherPolicy ? teacher : o.Commandable.Select(id => choose(o, id, policy)).ToArray();
@@ -341,14 +351,12 @@ namespace WotR.Testing.BattleTests
                                 tactics?.Record(o, chosen);
                                 fall?.Record(chosen);
                                 var result = env.Step(chosen);
-                                if (demos != null && (!annotate ||
-                                    tactics.Rescue.Routes.Keys.Any(id => o.Unit(id).LifeState == "Unconscious")))
+                                if (demos != null && (!annotate || allyGaps.Any(gap => gap <= mineGap)))
                                     rows.Add(JsonSerializer.Serialize(new { schema = 1, policy = teacherPolicy, seed,
                                         step = steps, observation = o, context, action = teacher,
-                                        executed = annotate ? chosen : null, decision = result.Decision }, Json));
+                                        executed = annotate ? chosen : null, allyGaps, decision = result.Decision }, Json));
                                 steps++;
                                 o = result.Observation;
-                                tactics?.Rescue.AfterStep(o);
                                 fall?.AfterStep(o);
                                 if (result.Ended) { truncated = result.Truncated; break; }
                             }

@@ -74,7 +74,7 @@ def launch(root, jobs, cap, port=0):
 			WOTR_EYE_EPISODES=str(job["episodes"]),
 			WOTR_EYE_COMPACT="0",
 			WOTR_EYE_NO_DEMOS="0" if job["demo"] else "1",
-			WOTR_EYE_ANNOTATE="1" if job["demo"] and job["policy"] == "bc" else "0",
+			WOTR_EYE_ANNOTATE=str(job.get("miningGap", 0)),
 			WOTR_EYE_MIX=json.dumps(job["family"]),
 			WOTR_BC_PORT=str(port),
 		)
@@ -163,7 +163,7 @@ def plan(config, stage):
 						policy=policy,
 						seed=start + offset,
 						episodes=min(config["batch"], n - offset),
-						family=dict(f, rescue=config["rescue"]) if "rescue" in config else f,
+						family=f,
 						demo=stage == "synthesis",
 					)
 				)
@@ -279,7 +279,7 @@ def cpu_process(cmd, log):
 		)
 
 
-def fit(root, config, python, datasets, model):
+def fit(root, config, python, datasets, model, *, rank=True):
 	if model.exists() or (root / "freeze.json").exists():
 		raise ValueError("Use a fresh output directory")
 	for data in datasets:
@@ -306,7 +306,7 @@ def fit(root, config, python, datasets, model):
 			"--seed",
 			str(settings["seed"]),
 			"--ally-margin",
-			str(settings["allyMargin"]),
+			str(settings["allyMargin"] if rank else 0),
 		],
 		model.with_suffix(".log"),
 	)
@@ -337,23 +337,14 @@ def rollout(directory, jobs, model, python, cap):
 
 
 def aggregation_jobs(config):
-	"""Reuse only synthesis seeds. Give the two-fighter rescue the full pool."""
-	jobs = []
-	for job in plan(config, "synthesis"):
-		for family in config["families"]:
-			if "fallMinSeconds" not in family:
-				continue
-			if not family["twoFighters"] and family["name"] != job["family"]["name"]:
-				continue
-			jobs.append(
-				dict(
-					job,
-					policy="bc",
-					key=f"{family['name']}-bc-{job['seed']}",
-					family=dict(family, rescue=config["rescue"]),
-				)
-			)
-	return jobs
+	"""Visit the original training scenarios under the learner's own actions."""
+	gap = config["training"]["miningGap"]
+	if type(gap) is not int or gap <= 0:
+		raise ValueError("Expected a positive integer mining gap")
+	return [
+		dict(job, policy="bc", key=f"{job['family']['name']}-bc-{job['seed']}", miningGap=gap)
+		for job in plan(config, "synthesis")
+	]
 
 
 def aggregate(directory, jobs, model_hash):
@@ -375,12 +366,13 @@ def aggregate(directory, jobs, model_hash):
 					r = json.loads(line)
 					seed = r["seed"]
 					obs = r["observation"]
-					routes = r["context"]["routes"]
+					gaps = r["allyGaps"]
 					if (
 						seed not in expected
 						or r["step"] <= last.get(seed, -1)
 						or obs["scenario"] != job["family"]["name"]
-						or not routes
+						or len(gaps) != len(r["action"])
+						or not any(g is not None and g <= job["miningGap"] for g in gaps)
 						or r["policy"] != "adaptive"
 						or "executed" not in r
 						or [a["unit"] for a in r["action"]]
@@ -392,17 +384,21 @@ def aggregate(directory, jobs, model_hash):
 					if seed % 5 == 0:
 						continue
 					counts["steps"] += 1
-					counts["commands"] += len(r["action"])
-					if any(a["stalled"] for team in routes.values() for a in team.values()):
-						counts["stalled"] += len(r["action"])
-					for label, actual in zip(r["action"], r["executed"], strict=True):
-						counts["corrections"] += label != actual
-					dest.write(line)
+					mine = [
+						i for i, g in enumerate(gaps) if g is not None and g <= job["miningGap"]
+					]
+					counts["commands"] += len(mine)
+					for i in mine:
+						counts["corrections"] += r["action"][i] != r["executed"][i]
+						counts["harmful_at_or_above_safe"] += gaps[i] <= 0
+					for key in ("action", "executed", "allyGaps"):
+						r[key] = [r[key][i] for i in mine]
+					dest.write((json.dumps(r) + "\n").encode("utf-8"))
 			if any(seen[s] != n for s, n in expected.items()):
 				raise ValueError("Missing teacher annotations")
 			counts["episodes"] += sum(s % 5 != 0 for s in seen)
 	if not counts["commands"]:
-		raise ValueError("No rescue annotations")
+		raise ValueError("No harmful candidates near the best safe action")
 	data.with_suffix(".json").write_text(
 		json.dumps(dict(sha256=digest(data), rollout_model=model_hash, counts=counts), indent=2)
 	)
@@ -418,7 +414,7 @@ def train(root, config, python, cap, initial=None):
 		directory = root / f"dagger-{i + 1}"
 		if initial is None:
 			initial = root / f"learner-{i}.pt"
-			fit(root, config, python, datasets, initial)
+			fit(root, config, python, datasets, initial, rank=False)
 		jobs = aggregation_jobs(config)
 		checksum = digest(initial)
 		rollout(directory, jobs, initial, python, cap)

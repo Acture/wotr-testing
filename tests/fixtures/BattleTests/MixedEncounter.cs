@@ -25,7 +25,6 @@ namespace WotR.Testing.BattleTests
         public int OpeningDamage { get; set; }
         public int FallMinSeconds { get; set; }
         public int FallMaxSeconds { get; set; }
-        public RescueSettings Rescue { get; set; }
 
         internal MidfightFall Schedule(int seed)
         {
@@ -38,7 +37,19 @@ namespace WotR.Testing.BattleTests
                 TwoFighters && random.Next(2) == 1 ? "fighter2" : "fighter");
         }
 
-        internal BattleScenario Scenario() => DualWitchEncounter.Scenario(Armor, Hp, Strength, this);
+        internal BattleScenario Scenario()
+        {
+            var scenario = DualWitchEncounter.Scenario(Armor, Hp, Strength, this);
+            // Translate the entire formation on KenabresBurning. The original front fighter
+            // was outside the walkable mesh. This patch fits every mixed opening and leaves
+            // the elite's 2.5 m standing-obstacle search clear of mesh edges.
+            foreach (var unit in scenario.Units)
+            {
+                var p = unit.Position.Value;
+                unit.At(p.X + 7.5f, p.Y, p.Z - 9f);
+            }
+            return scenario;
+        }
 
         // Look up each spell on the witch's own list at its witch level. Fill the actual daily allotment.
         private static readonly string[][] Prepared =

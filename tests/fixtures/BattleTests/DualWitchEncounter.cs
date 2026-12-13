@@ -12,18 +12,24 @@ namespace WotR.Testing.BattleTests
         private const string LightCrossbow = "511c97c1ea111444aa186b1a58496664";
         private const string FastHealing2 = "7ada82367e07da04f9421fa8d2818945";
 
-        internal static BattleScenario Scenario(int armor = 27, int hp = 53, int strength = 20)
+        internal static BattleScenario Scenario(int armor = 27, int hp = 53, int strength = 20, MixedEncounter mix = null)
         {
-            var s = new BattleScenario("evil-eye-dual")
+            var s = new BattleScenario(mix?.Name ?? "evil-eye-dual")
             {
                 MainCharacter = "fighter", Area = Guids.KenabresBurning,
                 StartTime = new TimeSpan(12, 0, 30), Difficulty = Kingmaker.Settings.GameDifficultyOption.Core,
             };
             s.ControlledSides.Add("party");
-            s.Unit("fighter", "party", Guids.Fighter).WithBaseStat(StatType.Strength, 26)
-                .WithBaseStat(StatType.AC, 13).WithBaseStat(StatType.AdditionalDamage, 0)
-                .Equip(BattleSlot.PrimaryHand, Guids.StandardLongsword).At(50, 40, -68)
-                .WithBuff(EvilEyeBenchmark.Haste, 15);
+            void AddFighter(string id, float x, float z)
+            {
+                var f = s.Unit(id, "party", Guids.Fighter).WithBaseStat(StatType.Strength, 26)
+                    .WithBaseStat(StatType.AC, 13).WithBaseStat(StatType.AdditionalDamage, 0)
+                    .Equip(BattleSlot.PrimaryHand, Guids.StandardLongsword).At(x, 40, z);
+                if (mix != null) f.WithClassLevels(Guids.FighterClass, 3);
+                var haste = mix?.Haste ?? 15;
+                if (haste > 0) f.WithBuff(EvilEyeBenchmark.Haste, haste);
+            }
+            AddFighter("fighter", 50, -68);
 
             // WoundedPeasant1 and WoundedPeasant2 start without equipment. Keep their racial variations.
             void AddWitch(string id, string blueprint, float x, float z)
@@ -34,12 +40,20 @@ namespace WotR.Testing.BattleTests
                     .Equip(BattleSlot.PrimaryHand, LightCrossbow).At(x, 40, z);
                 s.Companions.Add(id);
             }
-            AddWitch("witch", "08dd814a6f10307488f4f9ad8d1838d4", 47.2f, -65.2f);
-            AddWitch("guard", "abc5e6b2b18ad7d4db8e745eb5543f73", 45.8f, -64.4f);
-            s.Unit("elite", "enemies", Guids.Cultist).WithBaseStat(StatType.AC, armor)
+            AddWitch("witch", "08dd814a6f10307488f4f9ad8d1838d4", mix?.WitchX ?? 47.2f, mix?.WitchZ ?? -65.2f);
+            if (mix?.TwoFighters == true)
+            {
+                AddFighter("fighter2", 50, -70.5f);
+                s.Companions.Add("fighter2");
+            }
+            else AddWitch("guard", "abc5e6b2b18ad7d4db8e745eb5543f73", 45.8f, -64.4f);
+            var enemy = s.Unit("elite", "enemies", Guids.Cultist).WithBaseStat(StatType.AC, armor)
                 .WithBaseStat(StatType.HitPoints, hp).WithBaseStat(StatType.Strength, strength)
-                .WithBaseStat(StatType.SaveWill, 30).WithBaseStat(StatType.SaveFortitude, 20)
-                .At(52, 40, -68).WithFact(FastHealing2).WithBuff(EvilEyeBenchmark.Haste, 18);
+                .WithBaseStat(StatType.SaveWill, mix?.Will ?? 30).WithBaseStat(StatType.SaveFortitude, 20)
+                .At(52, 40, -68).WithFact(FastHealing2);
+            var enemyHaste = mix?.EnemyHaste ?? 18;
+            if (enemyHaste > 0) enemy.WithBuff(EvilEyeBenchmark.Haste, enemyHaste);
+            if (mix?.SpellResistance19 == true) enemy.WithFact("dcdd4bfe06782d040a577bc917f36cd3");
             return s;
         }
 

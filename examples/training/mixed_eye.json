@@ -1,0 +1,89 @@
+{
+  "calibration": {
+    "seed": 61001,
+    "limit": 61999,
+    "screen": 61401,
+    "episodes": 50
+  },
+  "synthesis": {
+    "seed": 62001,
+    "episodes": 200,
+    "reserve": 15
+  },
+  "evaluation": {
+    "seed": 65001,
+    "episodes": 200
+  },
+  "training": {
+    "seed": 482,
+    "epochs": 24,
+    "allyMargin": 5
+  },
+  "families": [
+    {
+      "name": "split",
+      "weight": 25,
+      "twoFighters": false,
+      "armor": 31,
+      "hp": 139,
+      "strength": 24,
+      "haste": 22,
+      "enemyHaste": 18,
+      "will": 6,
+      "witchX": 47.2,
+      "witchZ": -65.2,
+      "openingDamage": 0,
+      "challenger": "hero",
+      "spellResistance19": true
+    },
+    {
+      "name": "twins",
+      "weight": 25,
+      "twoFighters": true,
+      "armor": 33,
+      "hp": 158,
+      "strength": 22,
+      "haste": 24,
+      "enemyHaste": 18,
+      "will": 5,
+      "witchX": 44,
+      "witchZ": -68,
+      "openingDamage": 0,
+      "challenger": "sustain",
+      "spellResistance19": true
+    },
+    {
+      "name": "rescue",
+      "weight": 25,
+      "twoFighters": false,
+      "armor": 29,
+      "hp": 75,
+      "strength": 22,
+      "haste": 15,
+      "enemyHaste": 18,
+      "will": 30,
+      "witchX": 47.2,
+      "witchZ": -65.2,
+      "openingDamage": 101,
+      "challenger": "burst",
+      "spellResistance19": false
+    },
+    {
+      "name": "ambush",
+      "weight": 25,
+      "twoFighters": false,
+      "armor": 29,
+      "hp": 75,
+      "strength": 24,
+      "haste": 0,
+      "enemyHaste": 18,
+      "will": 14,
+      "witchX": 51,
+      "witchZ": -67,
+      "openingDamage": 74,
+      "challenger": "burst",
+      "spellResistance19": false
+    }
+  ],
+  "batch": 50
+}

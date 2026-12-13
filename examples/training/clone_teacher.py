@@ -21,8 +21,9 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
-ENTITY_FEATURES = 25
-CANDIDATE_FEATURES = 22
+ENTITY_FEATURES = 35
+CANDIDATE_FEATURES = 28
+HARMFUL_ALLY = 25
 
 
 def duration(value: str | None) -> float:
@@ -46,7 +47,8 @@ def options(obs: dict, unit: str) -> list[int]:
 	]
 
 
-def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
+def encode(obs: dict, unit: str, vocabulary: dict[str, int], context: dict | None = None) -> tuple:
+	context = context or {}
 	units = obs["units"]
 	ids = {u["id"]: i for i, u in enumerate(units)}
 	me = units[ids[unit]]
@@ -82,6 +84,16 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 				float(obs["step"] == 0),
 				float(bool(attack)),
 				min(10, max((duration(b["remaining"]) / 6 for b in attack), default=0)),
+				float(u["id"] in ("fighter", "fighter2")),
+				float(u["id"] == "fighter2"),
+				float(u["hitPoints"] <= 0.35 * u["maxHitPoints"] and u["conscious"]),
+				float(u.get("temporaryHitPoints", 0) > 0),
+				float(any(b["name"] == "HeroismBuff" for b in u["buffs"])),
+				float(context.get("focus") == u["id"]),
+				float(context.get("shortArmor", 0) >= 2),
+				float(context.get("shortAttack", 0) >= 2),
+				float(context.get("missedArmor", 0) >= 2),
+				float(context.get("missedAttack", 0) >= 2),
 			]
 		)
 	indices = options(obs, unit)
@@ -91,6 +103,11 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 		c = obs["candidates"][index]
 		s = slots.get(c.get("ability"), {})
 		target = units[ids[c["target"]]] if c.get("target") in ids else me
+		ally = target["side"] == me["side"]
+		cure = "Cure" in s.get("blueprint", "")
+		harmful = s.get("effectOnAlly") == "Harmful" or (
+			s.get("effectOnEnemy") == "Harmful" and not cure
+		)
 		distance = math.hypot(
 			target["position"]["x"] - me["position"]["x"],
 			target["position"]["z"] - me["position"]["z"],
@@ -110,9 +127,15 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 				float(s.get("areaOfEffect", False)),
 				float(s.get("range") == "Touch"),
 				s.get("dc", 0) / 30,
-				s.get("rangeMeters", 0) / 30,
+				(s.get("rangeMeters") or 0) / 30,
 				float("EvilEyeACAbility" in s.get("blueprint", "")),
 				float("EvilEyeAttackAbility" in s.get("blueprint", "")),
+				float(cure),
+				float(cure and ally and not target["conscious"]),
+				float(cure and ally and target["hitPoints"] <= 0.35 * target["maxHitPoints"]),
+				float(ally and harmful and c.get("target") is not None),
+				float(target["id"] == unit),
+				float((c.get("ability") or "").startswith("item:")),
 			]
 		)
 		tokens.append(vocabulary.get(s.get("blueprint", c["kind"]), 0))
@@ -121,11 +144,13 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 
 
 class Policy(nn.Module):
-	def __init__(self, vocabulary_size: int, width: int = 48, *, legacy: bool = False) -> None:
+	def __init__(
+		self, vocabulary_size: int, width: int = 48, *, inputs: int = ENTITY_FEATURES
+	) -> None:
 		super().__init__()
 		# Older checkpoints use the same feature order up to the new role and attack fields.
-		self.entity = nn.Linear(20 if legacy else ENTITY_FEATURES, width)
-		self.candidate_features = 21 if legacy else CANDIDATE_FEATURES
+		self.entity = nn.Linear(inputs, width)
+		self.candidate_features = {20: 21, 25: 22, ENTITY_FEATURES: CANDIDATE_FEATURES}[inputs]
 		layer = nn.TransformerEncoderLayer(
 			width, 4, width * 2, dropout=0, batch_first=True, norm_first=True
 		)
@@ -204,7 +229,7 @@ def train(args: argparse.Namespace) -> None:
 					if action.get("point") is not None:
 						skipped["continuous_ground_point"] += 1
 						continue
-					row = encode(obs, action["unit"], vocab)
+					row = encode(obs, action["unit"], vocab, r.get("context"))
 					matches = [
 						j
 						for j, i in enumerate(row[-1])
@@ -219,7 +244,10 @@ def train(args: argparse.Namespace) -> None:
 	model = Policy(len(vocab)).to(device)
 	optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
 	frequency = Counter((x[2], "EvilEye" in x[3]) for x in train_rows)
-	weights = [1 / math.sqrt(frequency[(x[2], "EvilEye" in x[3])]) for x in train_rows]
+	weights = [
+		(2 if "Cure" in x[3] else 1) / math.sqrt(frequency[(x[2], "EvilEye" in x[3])])
+		for x in train_rows
+	]
 	started = time.monotonic()
 	history = []
 	for epoch in range(args.epochs):
@@ -230,14 +258,21 @@ def train(args: argparse.Namespace) -> None:
 			part = chosen[offset : offset + 96]
 			batch = collate([r[0] for r in part], device)
 			labels = torch.tensor([r[1] for r in part], device=device)
-			loss = nn.functional.cross_entropy(model(batch), labels)
+			logits = model(batch)
+			loss = nn.functional.cross_entropy(logits, labels)
+			if args.ally_margin:
+				# Teach a margin against harmful friendly targets. Inference uses raw scores.
+				bad = batch[1][:, :, HARMFUL_ALLY].bool()
+				positive = logits.gather(1, labels[:, None]).squeeze(1)
+				negative = logits.masked_fill(~bad, -1e9).max(1).values
+				loss = loss + nn.functional.relu(negative - positive + args.ally_margin).mean()
 			optimizer.zero_grad()
 			loss.backward()
 			nn.utils.clip_grad_norm_(model.parameters(), 1)
 			optimizer.step()
 			losses.append(float(loss.detach()))
 		model.eval()
-		correct = total = eye_correct = eye_total = 0
+		correct = total = eye_correct = eye_total = harmful_ally = 0
 		with torch.no_grad():
 			for offset in range(0, len(validation), 128):
 				part = validation[offset : offset + 128]
@@ -245,6 +280,7 @@ def train(args: argparse.Namespace) -> None:
 				for guess, row in zip(pred, part, strict=True):
 					total += 1
 					correct += guess == row[1]
+					harmful_ally += int(row[0][1][guess][HARMFUL_ALLY])
 					if "EvilEye" in row[3]:
 						eye_total += 1
 						eye_correct += guess == row[1]
@@ -253,6 +289,7 @@ def train(args: argparse.Namespace) -> None:
 			"loss": float(np.mean(losses)),
 			"validation_accuracy": correct / max(1, total),
 			"eye_accuracy": eye_correct / max(1, eye_total),
+			"harmful_ally_choices": harmful_ally,
 		}
 		history.append(metric)
 		print(json.dumps(metric), flush=True)
@@ -261,6 +298,7 @@ def train(args: argparse.Namespace) -> None:
 	torch.save({"model": model.cpu().state_dict(), "vocabulary": vocab}, output)
 	report = {
 		"device": device,
+		"ally_margin": args.ally_margin,
 		"parameters": sum(p.numel() for p in model.parameters()),
 		"seconds": time.monotonic() - started,
 		"train_decisions": len(train_rows),
@@ -279,15 +317,18 @@ def serve(args: argparse.Namespace) -> None:
 	torch.set_num_threads(1)
 	checkpoint = torch.load(args.model, map_location="cpu", weights_only=True)
 	vocab = checkpoint["vocabulary"]
-	model = Policy(len(vocab), legacy=checkpoint["model"]["entity.weight"].shape[1] == 20)
+	model = Policy(len(vocab), inputs=checkpoint["model"]["entity.weight"].shape[1])
 	model.load_state_dict(checkpoint["model"])
 	model.eval()
 
 	class Handler(socketserver.StreamRequestHandler):
 		def handle(self) -> None:
 			for line in self.rfile:
-				obs = json.loads(line)
-				rows = [encode(obs, unit, vocab) for unit in obs["commandable"]]
+				message = json.loads(line)
+				obs = message.get("observation", message)
+				rows = [
+					encode(obs, unit, vocab, message.get("context")) for unit in obs["commandable"]
+				]
 				with torch.no_grad():
 					pred = model(collate(rows, "cpu")).argmax(1).tolist() if rows else []
 				choices = [row[-1][j] for row, j in zip(rows, pred, strict=True)]
@@ -307,6 +348,7 @@ def main() -> None:
 	p.add_argument("--data", nargs="+", required=True)
 	p.add_argument("--output", required=True)
 	p.add_argument("--epochs", type=int, default=12)
+	p.add_argument("--ally-margin", type=float, default=0)
 	p.add_argument("--seed", type=int, default=482)
 	p.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
 	p = sub.add_parser("serve")

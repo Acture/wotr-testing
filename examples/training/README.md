@@ -135,6 +135,107 @@ include full enemy state, so these are privileged-information demonstrations.
 The driver refuses to overwrite an existing output directory; it never installs
 mods, starts the player, or uploads data. Keep reports and demonstrations local.
 
+## Mixed Evil Eye training
+
+Use [mixed_eye.py](mixed_eye.py) for one supervised policy across four
+real-time Core encounters. The [configuration](mixed_eye.json) sets the family
+weights, episode counts, seeds, enemy base stats, Haste durations in rounds,
+witch positions, opening damage and selected no-hex opponents. The historical
+single-encounter runs below have separate rosters and resource settings.
+
+Run at the repository root on Windows with the [offline inputs](../../docs/offline.md#inputs),
+PowerShell 7, Python 3.11+, psutil, NumPy and PyTorch. For example, with uv
+and a local game installation, use a new output directory for each experiment.
+
+```powershell
+dotnet build tests/fixtures/BattleTests/WotR.Testing.BattleTests.csproj -c Release -m:1 -nr:false
+$out = 'artifacts/mixed'
+uv run --no-project --python 3.12 --with psutil --with numpy --with torch==2.5.1 python examples/training/mixed_eye.py screen --out $out --workers 6
+uv run --no-project --python 3.12 --with psutil --with numpy --with torch==2.5.1 python examples/training/mixed_eye.py all --out $out --workers 6
+```
+
+The optional `screen` command compares the adaptive teacher with three
+resource-using controls on calibration seeds. It writes the highest valid win
+rate per family to `screen.json` (tie order `sustain`, `hero`, `burst`). When
+designing a new exercise, set each `challenger` to that selection before
+running `all`. The checked-in choices are fixed for reproduction.
+
+`all` runs `synthesis`, `train` and `evaluation` in order. These commands also
+work individually with the same arguments. Use `summary` to recompute
+`results.json` from complete evaluation runs. Use `--python` for a separate
+interpreter with NumPy and PyTorch. Training and inference run on CPU.
+The driver starts up to six below-normal-priority shards, admitting a new one
+below 58% CPU load with more than 16 GiB available. Keep the local output,
+including the dataset and weights, out of Git and public artifacts.
+
+### Level-eight party
+
+The fighter preset gains three fighter levels and keeps its three quick-slot
+potions. Each witch gets eight witch levels and prepares her daily slots from
+the game's witch list. The choices include cures, Ear-Piercing Scream,
+Boneshaker, Heroism and Greater False Life. The elite has Fast Healing 2 and
+temporary Haste. Regular encounters also use the game's Spell Resistance 19
+feature. Racial modifiers can vary by seed.
+
+| Family | Party and opening | Share of demonstrations |
+| --- | --- | ---: |
+| `split` | One hasted fighter, one witch reducing AC and one reducing attacks | 25% |
+| `twins` | Two hasted fighters and one witch reducing AC | 25% |
+| `rescue` | Split roles, fighter knocked unconscious at combat entry | 25% |
+| `ambush` | Split roles, unhasted fighter at low health and the AC witch near the elite | 25% |
+
+For the two emergency openings the fixture waits for the game to enter combat,
+then calls `RuleDealDamage` once from the elite to the fighter for 101 or 74
+points of bludgeoning damage. It runs a frame for the life controller before
+the first decision. The fixed hit is a scenario event. The game determines HP,
+consciousness, command availability, healing, and getting up.
+
+### Decisions and measurements
+
+`free` reuses the old `full` or `eye` script. `basic` requests ordinary attacks.
+`adaptive` starts with the free tactics. At a decision where the actor can
+act it can heal a fallen fighter, drink or administer a potion, use cures at
+35% HP or below, or protect a targeted witch with Greater False Life. After
+two consecutive one-round applications of a hex, or two commands returning
+to ready without applying it, the witches can switch to Heroism or direct
+damage. A successful save still applies the hex for one round. The teacher
+tracks short applications separately from missed commands. Once a fighter
+falls to 75% HP or below, the witches can spend a long hex window on spells.
+
+The three controls skip Evil Eye. All can rescue, drink potions, protect
+themselves and spend slots on damage. `hero` adds Heroism, `sustain` also
+heals conscious low-HP fighters, and `burst` prioritizes direct damage.
+The winner of this finite comparison gives a tested baseline. Other spell
+preparations, movement and timings may do better.
+
+All arms retain ability slots, use the same three-second decision interval
+and omit path queries to units. The clone scores the available discrete
+commands with the same switches and arbitrary ground points excluded as below.
+It observes the elite's current command target and the recent hex counts.
+The driver collects the first 50 clean decisive demonstrations per family
+from 65 attempts, keeping wins and losses. It assembles one `mixed.jsonl`
+and records selected seeds and a checksum in `dataset.json`. The seed modulo
+five split holds out entire fights for imitation accuracy. The trainer samples
+cures at twice their usual weight and uses a score margin against harmful
+friendly targets during training. Inference uses the learned scores without
+blocking those targets.
+
+Before independent evaluation, `freeze.json` records the config, assignments,
+code, fixture and model hashes. Each arm attempts 200 paired seeds per family.
+Only clean wins and losses enter win rates and 95% Wilson intervals. Paired
+differences use the common decisive seeds and subtract simultaneous 97.5%
+Wilson bounds for the two discordant outcomes (Bonferroni 95% interval).
+Actions can change later dice rolls. Errors, truncations, dirty cleanups and
+draws are separate. Failed shards or missing seeds stop the driver.
+
+Each episode records resource deltas, acted commands, trigger onsets and
+response choices. Response win rates condition on a choice and do not measure
+its causal effect. The safety audit counts choices and affected fights over
+all attempts, including harmful abilities aimed at unconscious allies. It uses
+the slot's harmful ally or enemy effect, exempting cures of living party members.
+Scripts avoid Touch of Fatigue. The clone can select it, and the summary counts
+both choices and the known `UnitPartTouch.HandleObjectLeaveCombat` error.
+
 ## Evil Eye encounters and behavior cloning
 
 `Measure-EvilEye.ps1` runs `EvilEyeBenchmark` against one elite cultist on Core,

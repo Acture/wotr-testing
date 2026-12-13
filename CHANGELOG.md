@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Train one Evil Eye behavior clone across four level-eight encounters with
+  [the mixed training example](examples/training/README.md#mixed-evil-eye-training).
+  It prepares daily spells, keeps potions available, exercises emergency
+  decisions and reports paired outcomes, resource use and harmful ally targets.
+  The clone service also accepts the earlier single- and dual-witch weights.
 - The Evil Eye benchmark now defaults to a tougher elite and two temporarily
   hasted fighters. It pairs the improved teacher with hex-banned, Divine Zap
   and basic attack controls. The original encounter and script remain available.

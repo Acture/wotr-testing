@@ -76,7 +76,7 @@ namespace WotR.Testing.BattleTests
                 }
         }
 
-        private static BattleAction Choose(BattleObservation o, string id, string policy)
+        internal static BattleAction Choose(BattleObservation o, string id, string policy)
         {
             var mine = o.Candidates.Where(c => c.Unit == id && !c.IsSwitch && !c.AnyPoint).ToArray();
             var wait = mine.First(c => c.Kind == BattleActionKind.Wait);
@@ -124,12 +124,14 @@ namespace WotR.Testing.BattleTests
             }
             internal double Seconds;
             internal int Applications;
+            internal int ConsecutiveShort;
             private double? since;
             private static double Now => Game.Instance.Player.GameTime.TotalSeconds;
             public void HandleBuffDidAdded(Buff buff)
             {
                 if (buff.Owner.Unit != target || buff.Blueprint.name != name) return;
                 Applications++;
+                ConsecutiveShort = buff.EndTime.TotalSeconds - Now <= 6.01 ? ConsecutiveShort + 1 : 0;
                 since ??= Now;
             }
             public void HandleBuffDidRemoved(Buff buff)
@@ -212,16 +214,24 @@ namespace WotR.Testing.BattleTests
             game.RequireGame();
             Directory.CreateDirectory(destination);
             var encounter = Environment.GetEnvironmentVariable("WOTR_EYE_ENCOUNTER") ?? "hasted";
-            Assert.Contains(encounter, new[] { "hasted", "original", "3v1" });
-            var dual = encounter == "3v1";
-            var teacherPolicy = dual ? "full" : "eye";
+            MixedEncounter mix = null;
+            if (encounter == "mixed")
+            {
+                mix = JsonSerializer.Deserialize<MixedEncounter>(Environment.GetEnvironmentVariable("WOTR_EYE_MIX"), Json);
+                encounter = mix.Name;
+            }
+            else Assert.Contains(encounter, new[] { "hasted", "original", "3v1" });
+            var dual = mix != null ? !mix.TwoFighters : encounter == "3v1";
+            var teacherPolicy = mix != null ? "adaptive" : dual ? "full" : "eye";
             var policy = Environment.GetEnvironmentVariable("WOTR_EYE_POLICY") ?? teacherPolicy;
-            Assert.Contains(policy, dual
+            Assert.Contains(policy, mix != null
+                ? new[] { "adaptive", "free", "burst", "hero", "sustain", "basic", "bc" }
+                : dual
                 ? new[] { "full", "ac", "atk", "basic", "zap", "potlaugh", "bc" }
                 : new[] { "eye", "banned", "zap", "attacks", "zap-held", "hex-only", "original-eye", "no-eye", "game-ai", "bc" });
             Func<BattleObservation, string, string, BattleAction> choose = dual ? DualWitchEncounter.Choose : Choose;
             var compact = Setting("WOTR_EYE_COMPACT", 0) != 0;
-            Assert.False(compact && policy == "bc", "Cloning requires the full candidate list.");
+            Assert.False(compact && (policy == "bc" || mix != null), "Cloning and mixed fights require slot details.");
             var count = Setting("WOTR_EYE_EPISODES", 20);
             var first = Setting("WOTR_EYE_SEED", 4101);
             var controlled = policy != "game-ai";
@@ -235,21 +245,31 @@ namespace WotR.Testing.BattleTests
             OfflineBattle battle = null;
             try
             {
-                var scenario = dual
+                var scenario = mix != null ? mix.Scenario() : dual
                     ? DualWitchEncounter.Scenario(Setting("WOTR_EYE_AC", 27), Setting("WOTR_EYE_HP", 53), Setting("WOTR_EYE_STR", 20))
                     : Scenario(controlled, encounter == "hasted");
                 if (controlled)
                 {
                     env = BattleEnvironment.Start(scenario, first, new BattleEnvironmentOptions {
                         MaxSteps = 1000, DecisionInterval = TimeSpan.FromSeconds(3),
-                        IncludeUnitPaths = !compact, IncludeSlotDetails = !compact });
+                        IncludeUnitPaths = !compact && mix == null, IncludeSlotDetails = !compact });
                     battle = env.Battle;
                 }
                 else battle = OfflineBattle.Start(scenario, first);
                 for (var index = 0; index < count; index++)
                 {
                     var seed = first + index;
-                    Prepare(battle);
+                    // An opening can run real frames. Keep a failed settlement with this
+                    // seed and require exactly the same cleanup as for a failed step.
+                    string error = null;
+                    if (mix == null) Prepare(battle);
+                    else
+                    {
+                        try { mix.Prepare(battle); }
+                        catch (RuleSettlementException e) { error = "Opening: " + e; }
+                    }
+                    var tactics = mix == null ? null : new MixedPolicy(mix.TwoFighters);
+                    if (tactics != null) choose = tactics.Choose;
                     if (index == 0) File.WriteAllText(Path.Combine(destination, policy + ".initial.txt"), battle.Observe().ToString());
                     var initial = TeacherBenchmark.Resources(battle);
                     var hp = battle.Side("party").Sum(u => u.HPLeft);
@@ -268,20 +288,23 @@ namespace WotR.Testing.BattleTests
                     var steps = 0;
                     var agreement = 0;
                     var comparisons = 0;
-                    string error = null;
                     var truncated = false;
                     try
                     {
-                        if (controlled)
+                        if (error == null && controlled)
                         {
                             var o = env.Observe();
                             while (Winner(battle) == null && Game.Instance.Player.GameTime.TotalSeconds - start < 360)
                             {
+                                tactics?.Observe(o, battle, coverage.ConsecutiveShort, defense.ConsecutiveShort, coverage.Applications, defense.Applications);
+                                var context = tactics == null ? null : new { tactics.Focus, tactics.ShortArmor, tactics.ShortAttack,
+                                    tactics.MissedArmor, tactics.MissedAttack };
                                 var teacher = o.Commandable.Select(id => choose(o, id, teacherPolicy)).ToArray();
                                 BattleAction[] chosen;
                                 if (policy == "bc")
                                 {
-                                    output.WriteLine(JsonSerializer.Serialize(o, Json));
+                                    output.WriteLine(context == null ? JsonSerializer.Serialize(o, Json) :
+                                        JsonSerializer.Serialize(new { observation = o, context }, Json));
                                     var indices = JsonSerializer.Deserialize<int[]>(input.ReadLine() ?? throw new IOException("BC service disconnected"));
                                     chosen = indices.Select(i => o.Candidates[i]).ToArray();
                                 }
@@ -291,14 +314,15 @@ namespace WotR.Testing.BattleTests
                                     comparisons++;
                                     if (teacher.Contains(action)) agreement++;
                                 }
+                                tactics?.Record(o, chosen);
                                 var result = env.Step(chosen);
-                                if (demos != null) rows.Add(JsonSerializer.Serialize(new { schema = 1, policy, seed, step = steps, observation = o, action = chosen, decision = result.Decision }, Json));
+                                if (demos != null) rows.Add(JsonSerializer.Serialize(new { schema = 1, policy, seed, step = steps, observation = o, context, action = chosen, decision = result.Decision }, Json));
                                 steps++;
                                 o = result.Observation;
                                 if (result.Ended) { truncated = result.Truncated; break; }
                             }
                         }
-                        else while (Winner(battle) == null && Game.Instance.Player.GameTime.TotalSeconds - start < 360)
+                        else if (error == null) while (Winner(battle) == null && Game.Instance.Player.GameTime.TotalSeconds - start < 360)
                         { battle.Run(TimeSpan.FromSeconds(1.0 / 30)); steps++; }
                     }
                     catch (Exception e) { error = e.ToString(); }
@@ -318,14 +342,14 @@ namespace WotR.Testing.BattleTests
                         if (!battle.LastCleanup.Clean) throw new InvalidOperationException(battle.LastCleanup.ToString());
                     }
                     catch (Exception e) { cleanupFailed = true; error = (error ?? "") + "\nCleanup: " + e; }
-                    var valid = error == null && !truncated;
+                    var valid = error == null && !truncated && (mix == null || winner != "draw");
                     episodes.WriteLine(JsonSerializer.Serialize(new { schema = 1, encounter, policy, seed, valid, winner = valid ? winner : null,
                         truncated, error, cleanupFailed, steps, gameSeconds = duration, rounds = duration / 6,
                         consumed, hpLost, acted = acts.Counts, witchActed = witch.Counts, guardActed = guard?.Counts, byAi = acts.ByAi,
                         attackApplications = defense.Applications, attackSeconds = protectedTime, attackCoverage = duration > 0 ? protectedTime / duration : 0,
                         eyeApplications = coverage.Applications,
                         eyeSeconds = covered, eyeCoverage = duration > 0 ? covered / duration : 0, agreement, comparisons,
-                        demonstrations = valid ? rows.Count : 0 }, Json));
+                        draw = winner == "draw", tactics, demonstrations = valid ? rows.Count : 0 }, Json));
                     if (valid) foreach (var row in rows) demos.WriteLine(row);
                     if (cleanupFailed) break;
                 }

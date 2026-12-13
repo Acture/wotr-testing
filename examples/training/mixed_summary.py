@@ -1,0 +1,123 @@
+"""Win, exposure and matched-seed statistics for level-eight Evil Eye fights."""
+
+from collections import defaultdict
+from math import sqrt
+
+from teacher_summary import wilson
+
+TRIGGERS = ("down", "low", "short", "miss", "focus", "pressure")
+
+
+def decisive(row):
+	return (
+		row["valid"]
+		and not row["error"]
+		and not row["cleanupFailed"]
+		and not row["truncated"]
+		and not row["draw"]
+		and row["winner"] in ("party", "enemies")
+	)
+
+
+def wins(rows):
+	n = len(rows)
+	w = sum(r["winner"] == "party" for r in rows)
+	return dict(wins=w, valid=n, win_rate=w / n if n else None, wilson95=wilson(w, n))
+
+
+def paired(left, right):
+	"""Matched risk difference with a conservative joint interval on discordant cells."""
+
+	def index(rows):
+		seeds = {r["seed"]: r for r in rows}
+		if len(seeds) != len(rows):
+			raise ValueError("Duplicate seeds")
+		return seeds
+
+	a, b = index(left), index(right)
+	if set(a) != set(b):
+		raise ValueError("Unpaired arms")
+	if len({r["encounter"] for r in [*left, *right]}) != 1:
+		raise ValueError("Different families")
+	diffs = [
+		(a[s]["winner"] == "party") - (b[s]["winner"] == "party")
+		for s in a
+		if decisive(a[s]) and decisive(b[s])
+	]
+	n = len(diffs)
+	if not n:
+		return dict(pairs=0, delta=None, interval95=None)
+
+	# Bonferroni: two two-sided 97.5% Wilson score intervals on the paired +/- cells.
+	def bounds(k):
+		z = 2.241402727604947
+		p = k / n
+		mid = (k + z * z / 2) / (n + z * z)
+		half = z * sqrt(k * (1 - p) + z * z / 4) / (n + z * z)
+		return max(0, mid - half), min(1, mid + half)
+
+	pos, neg = diffs.count(1), diffs.count(-1)
+	lo, hi = bounds(pos)
+	other_lo, other_hi = bounds(neg)
+	return dict(
+		pairs=n,
+		better=pos,
+		worse=neg,
+		delta=(pos - neg) / n,
+		interval95=[lo - other_hi, hi - other_lo],
+	)
+
+
+def summarize(rows):
+	valid = [r for r in rows if decisive(r)]
+	result = wins(valid)
+	result.update(
+		attempts=len(rows),
+		errors=sum(bool(r["error"]) for r in rows),
+		dirty=sum(r["cleanupFailed"] for r in rows),
+		truncated=sum(r["truncated"] for r in rows),
+		draws=sum(r["draw"] for r in rows),
+		touch_exit_errors=sum(
+			"UnitPartTouch.HandleObjectLeaveCombat" in (r["error"] or "") for r in rows
+		),
+		revivals=sum(r["tactics"]["revivals"] for r in valid),
+	)
+	for kind in ("spell", "item"):
+		total = sum(v for r in valid for k, v in r["consumed"].items() if f"/{kind}/" in k)
+		result[kind] = dict(total=total, per_fight=total / len(valid) if valid else None)
+	for kind in ("harmfulAlly", "harmfulDown", "fatigue"):
+		# Include even rejected/failed trajectories in the safety audit.
+		result[kind] = dict(
+			choices=sum(r["tactics"][kind] for r in rows),
+			fights=sum(bool(r["tactics"][kind]) for r in rows),
+		)
+	result["triggers"] = {}
+	for key in TRIGGERS:
+		triggered = [r for r in valid if key in r["tactics"]["triggers"]]
+		reacted = [r for r in triggered if key in r["tactics"]["responses"]]
+		result["triggers"][key] = dict(
+			onsets=sum(r["tactics"]["triggers"][key] for r in triggered),
+			choices=sum(r["tactics"]["responses"][key] for r in reacted),
+			triggered=wins(triggered),
+			reacted=wins(reacted),
+		)
+	return result
+
+
+def report(runs):
+	groups = defaultdict(lambda: defaultdict(list))
+	for job, rows in runs:
+		groups[job["family"]["name"]][job["policy"]].extend(rows)
+	results = {}
+	for name, arms in groups.items():
+		stats = {p: summarize(rows) for p, rows in arms.items()}
+		deltas = {}
+		for p in arms:
+			if p == "adaptive":
+				continue
+			if p == "bc":
+				deltas["bc-adaptive"] = paired(arms[p], arms["adaptive"])
+			else:
+				deltas[f"adaptive-{p}"] = paired(arms["adaptive"], arms[p])
+		results[name] = dict(arms=stats, paired=deltas)
+	return results

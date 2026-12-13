@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using Kingmaker.EntitySystem.Persistence;
@@ -45,8 +47,9 @@ namespace WotR.Testing.Offline
     /// the turn-based CombatController when combat ends), and Unity runs them in the dispatcher's Update on a later
     /// frame. The game would create the dispatcher on a new GameObject; a battle gets one without a GameObject for its
     /// duration, and its own Update runs at the end of every battle frame and once when the battle stops, as the next
-    /// frame would. Its coroutines (micro-coroutines, end of frame) are not started.
+    /// frame would. Only the scaled one-shot DelayAction coroutine runs.
     /// </summary>
+    [HarmonyPatch]
     internal static class MainThreadDispatcherStandIn
     {
         private static readonly Type DispatcherType = AccessTools.TypeByName("UniRx.MainThreadDispatcher")
@@ -59,6 +62,47 @@ namespace WotR.Testing.Offline
 
         private static UnityEngine.Object standIn;
         private static object previousToken;
+        private static readonly List<(double Due, IEnumerator Routine)> Delays = new();
+        private static readonly FieldInfo Seconds = AccessTools.Field(typeof(UnityEngine.WaitForSeconds), "m_Seconds");
+
+        // UniRx's one-shot timer yields once. Advance the actual iterator so it still
+        // checks cancellation and dispatches its action itself. Other coroutines need Unity.
+        [HarmonyPatch(typeof(UnityEngine.MonoBehaviour), "StartCoroutine", typeof(IEnumerator)), HarmonyPrefix]
+        private static bool StartTimer(UnityEngine.MonoBehaviour __instance, IEnumerator routine)
+        {
+            if (standIn is null || !ReferenceEquals(__instance, standIn)
+                || routine.GetType().DeclaringType?.FullName != "UniRx.Scheduler+MainThreadScheduler"
+                || !routine.GetType().Name.StartsWith("<DelayAction>", StringComparison.Ordinal)) return true;
+            Boundaries.Hit("main-thread-dispatcher");
+            if (routine.MoveNext())
+            {
+                var seconds = routine.Current switch
+                {
+                    null => 0f,
+                    UnityEngine.WaitForSeconds wait => (float)Seconds.GetValue(wait),
+                    _ => throw new NotSupportedException($"{RuntimeAssemblyRewriter.NativeMarker} Unexpected UniRx timer yield."),
+                };
+                Delays.Add(((double)BattleClock.Time + seconds, routine));
+            }
+            return false;
+        }
+
+        // Even a zero delay resumes no earlier than the next frame.
+        private static int readyForUpdate;
+        internal static void BeginFrame() => readyForUpdate = Delays.Count;
+
+        internal static void ResumeTimers()
+        {
+            for (var i = 0; i < readyForUpdate; i++)
+            {
+                var (due, routine) = Delays[i];
+                if (BattleClock.Time < due) continue;
+                Delays.RemoveAt(i--);
+                readyForUpdate--;
+                if (routine.MoveNext())
+                    throw new NotSupportedException($"{RuntimeAssemblyRewriter.NativeMarker} UniRx timer yielded twice.");
+            }
+        }
 
         private static FieldInfo Field(string name) => AccessTools.Field(DispatcherType, name)
             ?? throw new InvalidOperationException($"UniRx.MainThreadDispatcher.{name} is not readable on this game version.");
@@ -95,6 +139,7 @@ namespace WotR.Testing.Offline
             }
             finally
             {
+                Delays.Clear();
                 if (ReferenceEquals(InstanceField.GetValue(null), standIn))
                 {
                     InstanceField.SetValue(null, null);

@@ -82,6 +82,9 @@ namespace WotR.Testing.Offline
         {
             var player = Game.Instance.Player
                 ?? throw new OfflineInitializationException("battle-player-context", "Game.Instance.Player is null; battles need the game's player object.");
+            // This lazy game-session service subscribes to unit events at construction.
+            _ = Game.Instance.SummonPools;
+            BattleWorker.NotePlayerContext("summon-pools", "Game.SummonPools subscribes once for the session. Units unregister on disposal.");
             if (player.Inventory == null)
             {
                 player.EnsureInventory();

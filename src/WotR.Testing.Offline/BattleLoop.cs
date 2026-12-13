@@ -140,6 +140,7 @@ namespace WotR.Testing.Offline
         internal void Frame()
         {
             BattleClock.BeginFrame();
+            MainThreadDispatcherStandIn.BeginFrame();
             BattleWeaponSets.BeginFrame();
             navigation.Update();
             var game = Game.Instance;
@@ -150,6 +151,7 @@ namespace WotR.Testing.Offline
             PathVisualizerStandIn.Update();
             MainThreadDispatcherStandIn.Update();
             // Coroutines resume after every Update of the frame.
+            MainThreadDispatcherStandIn.ResumeTimers();
             BattleWeaponSets.Update();
         }
 
@@ -180,6 +182,10 @@ namespace WotR.Testing.Offline
                 Step(mode.OnDeactivate);
                 Step(() => mode.OnStop(null));
                 Step(() => HandleGameModeChanged.Invoke(game, new object[] { GameModeType.Default, game.CurrentMode }));
+                // Create shares the factory's controller instances across modes. In particular, damage
+                // after the last concentration tick can leave a check pointing at a disposed caster.
+                // End the controller lifetime with the battle, without advancing another frame.
+                Step(GameModesFactory.Reset);
                 started = false;
             }
             Step(() => SetHandsEquipmentController.Invoke(game, new object[] { previousHands }));

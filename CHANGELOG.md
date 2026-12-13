@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+- Offline battles can resolve all three Aasimar nature summons in the
+  mixed Evil Eye encounters (leopard, giant frogs and mites).
+  The installation supplies the view and removal effect bundles. A snapshot
+  alone lacks them. The game places and expires the summons, and reset
+  removes any still present.
+- Mixed Evil Eye battles now keep episodes where another attack kills
+  the fighter in the frame of a scheduled hit. These falls record
+  `fall.fatal` and count toward the recovery statistics.
+- Offline battles reset the game mode factory on cleanup. A concentration
+  check queued on the final frame could otherwise run on a disposed caster
+  during the next battle's opening.
+- Train one Evil Eye behavior clone across nine level-eight encounters with
+  [the mixed training example](examples/training/README.md#mixed-evil-eye-training).
+  It prepares daily spells, keeps potions available, exercises emergency
+  decisions and reports paired outcomes, resource use and harmful ally targets.
+  The teacher weighs current HP against remaining spells under pressure.
+  Seeded mid-fight knockouts test rescue and returning to hex maintenance.
+  Mixed encounters start on walkable ground with room for the elite.
+  The two-fighter encounters use 200 base enemy HP on this layout.
+  Each patient can have several pending cures. The teacher leaves them
+  in place. The clone learns from teacher labels for every actor at each
+  decision it reaches in clean training fights. Regenerate older partial
+  DAgger annotations. The trainer also ranks waiting above
+  harmful orders. All candidates remain selectable during play.
+  Four openings vary enemy HP and opening damage independently. Reports
+  separate response times, recovery, coverage, casts, successful Will saves
+  and one-round applications.
+  Mixed checkpoints with 51 or 57 entity features require fresh
+  demonstrations and retraining. Single- and dual-witch weights still load.
+- Offline battles keep an undelivered spellbook touch alive through combat-exit
+  settlement. This fixes a null reference when leaving combat with Touch of
+  Fatigue. Reports count deferred disposals under `held-touch-lifetime`.
+- The Evil Eye benchmark now defaults to a tougher elite and two temporarily
+  hasted fighters. It pairs the improved teacher with hex-banned, Divine Zap
+  and basic attack controls. The original encounter and script remain available.
+- Use `Measure-EvilEye.ps1 -Encounter 3v1` for one fighter and two witches
+  maintaining separate AC and attack penalties. Compare six scripted policies
+  with per-witch command counts and coverage for both hexes. Use
+  `-NoDemonstrations` to keep full observations without exporting training data.
+  The cloning example learns both roles and can load earlier checkpoints.
+- Added optional `BattleEnvironmentOptions.IncludeUnitPaths` and
+  `IncludeSlotDetails` for scripts that can omit those observations. Both
+  default to true.
+
 - Offline spell targeting reads the unit prefab's real GameObject layer, so a
   point-targeting spell clicked on a unit does not fail on `get_layer`. Explicit
   persistent cylinder and wall areas run with stand-in views and clean up on

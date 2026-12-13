@@ -37,6 +37,21 @@ namespace WotR.Testing.Offline
         }
     }
 
+    [HarmonyPatch(typeof(UnityEngine.Random), "GetRandomUnitCircle")]
+    internal static class UnityRandomUnitCirclePatch
+    {
+        private static bool Prefix(ref UnityEngine.Vector2 __0)
+        {
+            Boundaries.Hit("unity-random");
+            // Rejection sampling keeps area density uniform, using the same restorable stream as Range.
+            do
+            {
+                __0 = new UnityEngine.Vector2(GameRandom.RangeFloat(-1, 1), GameRandom.RangeFloat(-1, 1));
+            } while (__0.sqrMagnitude > 1);
+            return false;
+        }
+    }
+
     [HarmonyPatch(typeof(UnityEngine.Random), "get_value")]
     internal static class UnityRandomValuePatch
     {

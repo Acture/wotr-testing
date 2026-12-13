@@ -79,12 +79,17 @@ namespace WotR.Testing.BattleTests
         internal sealed class Actions : IUnitCommandActHandler
         {
             private readonly OfflineBattle battle;
+            private readonly Kingmaker.EntitySystem.Entities.UnitEntityData executor;
             internal readonly Dictionary<string, int> Counts = new(StringComparer.Ordinal);
             internal int Offensive, AtWill, FreeAction, ByAi;
-            internal Actions(OfflineBattle battle) => this.battle = battle;
+            internal Actions(OfflineBattle battle, string unit = null)
+            {
+                this.battle = battle;
+                executor = unit == null ? null : battle.Unit(unit);
+            }
             public void HandleUnitCommandDidAct(UnitCommand command)
             {
-                if (!battle.Side("party").Contains(command.Executor)) return;
+                if (executor != null ? command.Executor != executor : !battle.Side("party").Contains(command.Executor)) return;
                 var name = command.GetType().Name;
                 if (command.AiAction != null) ByAi++;
                 if (command is UnitAttack) { Offensive++; AtWill++; }

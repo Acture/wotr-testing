@@ -449,6 +449,13 @@ by frames and `battle.AdvanceGameTime`), the frame clock, and the game RNG from
 before the build. An error the game logs and catches during cleanup, for example in
 a destruction handler, counts as a failed cleanup step.
 
+When the battle stops its default mode, cleanup calls `GameModesFactory.Reset()`.
+The factory would otherwise reuse its controllers in the next battle. For example,
+damage on the final frame can queue a concentration check for the next tick,
+even though its caster will have been disposed by then. Resetting the factory
+releases that queue without running extra frames. Controllers owned by
+`Game.Instance` still belong to the session.
+
 It then compares the game-wide state with the state before the build: EventBus
 global subscribers and every subscriber under each unit, the same for Rulebook
 subscriptions, `EntityService` entities, the game's unit and awake-unit lists,

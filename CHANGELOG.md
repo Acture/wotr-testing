@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Offline battles reset the game mode factory on cleanup. A concentration
+  check queued on the final frame could otherwise run on a disposed caster
+  during the next battle's opening.
 - Train one Evil Eye behavior clone across nine level-eight encounters with
   [the mixed training example](examples/training/README.md#mixed-evil-eye-training).
   It prepares daily spells, keeps potions available, exercises emergency

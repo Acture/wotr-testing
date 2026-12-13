@@ -27,6 +27,38 @@ namespace WotR.Testing.BattleTests
         }
 
         [Fact]
+        public void ResetDoesNotRunThePreviousWitchsPendingConcentrationCheck()
+        {
+            game.RequireGame();
+            var setup = new MixedEncounter
+            {
+                Name = "lowHit", Armor = 31, Hp = 75, Strength = 22, Will = 6, Haste = 22, EnemyHaste = 18,
+                WitchX = 47.2f, WitchZ = -65.2f, OpeningDamage = 74, SpellResistance19 = true,
+            };
+            using var env = Start(setup, 74794);
+            var witch = env.Battle.Unit("witch");
+            var policy = new MixedPolicy();
+            var o = env.Observe();
+            for (var i = 0; i < 100; i++)
+            {
+                policy.Observe(o, env.Battle, 0, 0, 0, 0);
+                var actions = o.Commandable.Select(id => policy.Choose(o, id, "sustain")).ToArray();
+                policy.Record(o, actions);
+                var result = env.Step(actions);
+                o = result.Observation;
+                policy.Rescue.AfterStep(o);
+                if (result.Ended) break;
+            }
+            // Damage in the last frame queued a check for the next tick of the old fight.
+            Assert.False(o.Unit("elite").Conscious);
+            Assert.True(witch.Commands.Standard.IsRunning);
+            env.Reset(74795);
+            Assert.True(witch.IsDisposed);
+            setup.Prepare(env.Battle);
+            Assert.Equal(26, env.Observe().Unit("fighter").HitPoints);
+        }
+
+        [Fact]
         public void LeavingCombatWithAnUndeliveredTouchOfFatigueReleasesTheCharge()
         {
             game.RequireGame();

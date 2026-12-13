@@ -161,7 +161,7 @@ def plan(config, stage):
 						policy=policy,
 						seed=start + offset,
 						episodes=min(config["batch"], n - offset),
-						family=f,
+						family=dict(f, rescue=config["rescue"]) if "rescue" in config else f,
 						demo=stage == "synthesis",
 					)
 				)

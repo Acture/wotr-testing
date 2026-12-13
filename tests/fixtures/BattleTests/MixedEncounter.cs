@@ -25,6 +25,7 @@ namespace WotR.Testing.BattleTests
         public int OpeningDamage { get; set; }
         public int FallMinSeconds { get; set; }
         public int FallMaxSeconds { get; set; }
+        public RescueSettings Rescue { get; set; }
 
         internal MidfightFall Schedule(int seed)
         {

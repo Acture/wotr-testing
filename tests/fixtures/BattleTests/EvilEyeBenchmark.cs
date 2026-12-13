@@ -284,7 +284,7 @@ namespace WotR.Testing.BattleTests
                         try { mix.Prepare(battle); }
                         catch (RuleSettlementException e) { error = "Opening: " + e; }
                     }
-                    var tactics = mix == null ? null : new MixedPolicy();
+                    var tactics = mix == null ? null : new MixedPolicy(mix.Rescue);
                     var fall = mix?.Schedule(seed);
                     if (fall != null) battle.Subscribe(fall);
                     if (tactics != null) choose = tactics.Choose;
@@ -321,7 +321,8 @@ namespace WotR.Testing.BattleTests
                                 }
                                 tactics?.Observe(o, battle, coverage.ConsecutiveShort, defense.ConsecutiveShort, coverage.Applications, defense.Applications);
                                 var context = tactics == null ? null : new { tactics.Focus, tactics.ShortArmor, tactics.ShortAttack,
-                                    tactics.MissedArmor, tactics.MissedAttack, tactics.NewlyDown, tactics.Rescuing };
+                                    tactics.MissedArmor, tactics.MissedAttack, tactics.NewlyDown, tactics.Rescuing,
+                                    tactics.Rescue.Patient, tactics.Rescue.Approaches };
                                 var teacher = o.Commandable.Select(id => choose(o, id, teacherPolicy)).ToArray();
                                 BattleAction[] chosen;
                                 if (policy == "bc")
@@ -343,6 +344,7 @@ namespace WotR.Testing.BattleTests
                                 if (demos != null) rows.Add(JsonSerializer.Serialize(new { schema = 1, policy, seed, step = steps, observation = o, context, action = chosen, decision = result.Decision }, Json));
                                 steps++;
                                 o = result.Observation;
+                                tactics?.Rescue.AfterStep(o);
                                 fall?.AfterStep(o);
                                 if (result.Ended) { truncated = result.Truncated; break; }
                             }

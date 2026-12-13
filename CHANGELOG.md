@@ -8,13 +8,17 @@
   decisions and reports paired outcomes, resource use and harmful ally targets.
   The teacher weighs current HP against remaining spells under pressure.
   Seeded mid-fight knockouts test rescue and returning to hex maintenance.
-  A witch takes priority when the nearer fighter risks getting stuck on
-  the way to administer a potion. Reports time the healing separately
-  from the cure command and the first observation of recovery.
+  The teacher estimates time to treatment and reassigns a stalled approach
+  when another cure is available. The clone observes the same progress
+  signals. Reports record stalls and time the healing separately from
+  the cure command and the first observation of recovery.
   Four openings vary enemy HP and opening damage independently. Reports
   separate response times, recovery, coverage, casts, successful Will saves
   and one-round applications.
-  The clone service also accepts the earlier single- and dual-witch weights.
+  The clone service also accepts earlier mixed, single- and dual-witch weights.
+- Offline battles keep an undelivered spellbook touch alive through combat-exit
+  settlement. This fixes a null reference when leaving combat with Touch of
+  Fatigue. Reports count deferred disposals under `held-touch-lifetime`.
 - The Evil Eye benchmark now defaults to a tougher elite and two temporarily
   hasted fighters. It pairs the improved teacher with hex-banned, Divine Zap
   and basic attack controls. The original encounter and script remain available.

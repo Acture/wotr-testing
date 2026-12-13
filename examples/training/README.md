@@ -228,14 +228,28 @@ If a conscious fighter still has Haste and at most 35% HP it uses
 Otherwise the AC witch and attack witch each reserve their refresh and
 the wait immediately before it. Fighters drink potions at or below 35% HP.
 For a newly unconscious fighter the teacher can replace a running order
-with a cure. When the standing fighter is closer to the elite than the
-casualty is, the teacher prefers a witch with a cure. The elite can block
-the fighter's approach and leave a potion order pending outside reach.
-The distance comparison in the horizontal plane is a positioning heuristic.
-If no witch can help, the fighter can still use a potion. Otherwise the
-usual order favors readiness, then the attack witch, a fighter with a
-potion and the AC witch. While that rescue is under way
-another witch can ward herself or take over the attack penalty. After
+with a cure. It ranks available potions and spells by estimated time to
+treatment. It uses the gap to reach, speed, standard action cooldown,
+movement restrictions, a busy caster and whether the elite intersects the
+approach. A fighter can walk during potion cooldown. A witch may need to
+deliver a touch after casting. The estimate is a heuristic and never
+changes the game's path, cooldown or settlement.
+
+The `rescue` settings in `mixed_eye.json` control when to reconsider a
+pending approach. Closing by `progressMeters` (0.2 m) resets the timer.
+That exceeds the small initial movement seen on blocked paths. An empty
+path gets `emptyPathSeconds` (1 s) to refill. A nonempty path gets
+`stationarySeconds` (3 s), one normal decision interval. The teacher checks
+at decisions, so detection may come later. It leaves an action that has
+started or reached range alone. On a stall it assigns another legal cure
+if available and asks the previous rescuer to attack the elite if possible.
+Otherwise it rechecks on the next decision. Episode `tactics.stalls` records
+the actor, patient, distance, time without progress, empty path flag,
+replacement and first subsequent recovery step. A later recovery alone
+does not identify which action caused it.
+
+While a rescue is under way another witch can ward herself or take over
+the attack penalty. After
 recovery the normal assignments apply again. Between refreshes a targeted
 witch can use Greater False Life, the healer can cure a low-HP fighter,
 and the AC witch can cast Heroism early. With two fighters the lone witch
@@ -254,6 +268,10 @@ and omit path queries to units. The clone scores the available discrete
 commands with the same switches and arbitrary ground points excluded as below.
 It observes Haste, the elite's current command target, recent hex counts,
 changes in consciousness, rescue orders and remaining burst spell uses.
+The mixed clone also observes the patient, available approaches, distance,
+obstruction, obstacle group membership, estimated time, current path
+emptiness, approach and action state, time without progress and stall flag.
+It chooses its own commands, including whether to change rescuers.
 The new mixed model omits enemy maximum HP and HP fractions. It receives
 neither the teacher's rush decision nor the encounter name or seed as features.
 The driver takes the first clean decisive fights in seed order, keeping
@@ -261,7 +279,8 @@ wins and losses. Each family has 15 reserve attempts above its quota of
 80 or 120 demonstrations. The driver assembles one `mixed.jsonl`
 and records selected seeds and a checksum in `dataset.json`. The seed modulo
 five split holds out entire fights for imitation accuracy. The trainer samples
-cures at twice their usual weight and uses a score margin against harmful
+cures at twice their usual weight and decisions during stalls at six times
+their usual weight. The factors multiply. It uses a score margin against harmful
 friendly targets during training. Inference uses the learned scores without
 blocking those targets.
 
@@ -299,8 +318,10 @@ response choices. Response win rates condition on a choice and do not measure
 its causal effect. The safety audit counts choices and affected fights over
 all attempts, including harmful abilities aimed at unconscious allies. It uses
 the slot's harmful ally or enemy effect, exempting cures of living party members.
-Scripts avoid Touch of Fatigue. The clone can select it, and the summary counts
-both choices and the known `UnitPartTouch.HandleObjectLeaveCombat` error.
+Scripts still avoid Touch of Fatigue to keep their spell choices comparable.
+The clone can select it. The summary counts choices and any combat-exit
+errors. The offline library now defers disposal of an undelivered charge
+through the game's combat-exit callback.
 
 ## Evil Eye encounters and behavior cloning
 

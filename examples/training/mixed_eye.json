@@ -11,8 +11,13 @@
     "reserve": 15
   },
   "evaluation": {
-    "seed": 69001,
+    "seed": 71001,
     "episodes": 200
+  },
+  "rescue": {
+    "progressMeters": 0.2,
+    "emptyPathSeconds": 1,
+    "stationarySeconds": 3
   },
   "training": {
     "seed": 482,

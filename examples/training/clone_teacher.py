@@ -21,7 +21,7 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
-ENTITY_FEATURES = 40
+ENTITY_FEATURES = 51
 CANDIDATE_FEATURES = 28
 HARMFUL_ALLY = 25
 
@@ -61,6 +61,7 @@ def encode(
 	me = units[ids[unit]]
 	entities = []
 	for u in units:
+		approach = (context.get("approaches") or {}).get(u["id"], {})
 		# Keep the historical inputs for old checkpoints. In new mixed fights the
 		# elite exposes current HP only, including in the low-health indicator.
 		hide_max = inputs >= 40 and "newlyDown" in context and u["side"] != me["side"]
@@ -116,6 +117,17 @@ def encode(
 				burst.get("Boneshaker", 0) / 3,
 				burst.get("EarPiercingScream", 0) / 3,
 				float(context.get("rescuing") == u["id"]),
+				float(context.get("patient") == u["id"]),
+				float(bool(approach)),
+				approach.get("distance", 0) / 6,
+				float(approach.get("obstructed", False)),
+				float(approach.get("grouped", False)),
+				approach.get("estimate", 0) / 6,
+				float(approach.get("emptyPath", False)),
+				float(approach.get("approaching", False)),
+				float(approach.get("started", False)),
+				min(2, approach.get("stationary", 0) / 3),
+				float(approach.get("stalled", False)),
 			]
 		)
 	indices = options(obs, unit)
@@ -177,6 +189,7 @@ class Policy(nn.Module):
 			25: 22,
 			35: CANDIDATE_FEATURES,
 			36: CANDIDATE_FEATURES,
+			40: CANDIDATE_FEATURES,
 			ENTITY_FEATURES: CANDIDATE_FEATURES,
 		}[inputs]
 		layer = nn.TransformerEncoderLayer(
@@ -267,13 +280,25 @@ def train(args: argparse.Namespace) -> None:
 						raise ValueError(f"Teacher action has {len(matches)} matching candidates")
 					label = matches[0]
 					counts[(obs["scenario"], action["kind"])] += 1
-					item = (row, label, action["kind"], action.get("ability") or "", r["seed"])
+					approaches = (r.get("context") or {}).get("approaches") or {}
+					stalled = any(a["stalled"] for a in approaches.values())
+					item = (
+						row,
+						label,
+						action["kind"],
+						action.get("ability") or "",
+						r["seed"],
+						stalled,
+					)
 					(validation if r["seed"] % 5 == 0 else train_rows).append(item)
 	model = Policy(len(vocab)).to(device)
 	optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
 	frequency = Counter((x[2], "EvilEye" in x[3]) for x in train_rows)
 	weights = [
-		(2 if "Cure" in x[3] else 1) / math.sqrt(frequency[(x[2], "EvilEye" in x[3])])
+		# Handoffs are rare. Sample both the new healer and the relieved unit.
+		(6 if x[5] else 1)
+		* (2 if "Cure" in x[3] else 1)
+		/ math.sqrt(frequency[(x[2], "EvilEye" in x[3])])
 		for x in train_rows
 	]
 	started = time.monotonic()

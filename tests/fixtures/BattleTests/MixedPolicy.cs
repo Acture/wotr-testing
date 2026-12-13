@@ -11,7 +11,10 @@ namespace WotR.Testing.BattleTests
     {
         public string Focus { get; private set; }
         public string NewlyDown { get; private set; }
-        public string Rescuing { get; private set; }
+        public string Rescuing => Rescue.Actor;
+        public List<RescueStall> Stalls => Rescue.Stalls;
+        internal RescuePlan Rescue { get; }
+        internal MixedPolicy(RescueSettings settings = null) => Rescue = new RescuePlan(settings ?? new RescueSettings());
         public int ShortArmor { get; private set; }
         public int ShortAttack { get; private set; }
         public int MissedArmor { get; private set; }
@@ -31,12 +34,10 @@ namespace WotR.Testing.BattleTests
         private readonly HashSet<string> standing = new();
         private readonly Dictionary<string, (bool Armor, int Before)> pending = new();
         private int armorCount, attackCount;
-        private string patientId;
-        private BattleAction firstAid;
         private string lastOrder;
 
         private static bool Low(BattleUnitObservation u) => u.Conscious && u.HitPoints * 100 <= 35 * u.MaxHitPoints;
-        private static bool Fighter(string id) => id is "fighter" or "fighter2";
+        internal static bool Fighter(string id) => id is "fighter" or "fighter2";
         private static bool Buffed(BattleUnitObservation u) => u.Buffs.Any(b => b.Name == "HeroismBuff");
         private static bool Hasted(BattleUnitObservation u) => u.Buffs.Any(b => b.Name == "HasteBuff");
         private static bool TwoFighters(BattleObservation o) => o.Units.Any(u => u.Id == "fighter2");
@@ -61,38 +62,6 @@ namespace WotR.Testing.BattleTests
             if (elite.Buffs.Any(b => b.Name is "WitchHexEvilEyeACBuff" or "WitchHexEvilEyeAttackBuff")) return false;
             return pressing || o.Units.Any(u => Fighter(u.Id) && (!u.Conscious || Hurt(u)))
                 || (Focus is "witch" or "guard" && Low(o.Unit(Focus)));
-        }
-
-        private void AssignRescue(BattleObservation o)
-        {
-            firstAid = null;
-            if (Rescuing != null && !o.Unit(Rescuing).Ready && o.Unit(Rescuing).Commandable
-                && o.Unit(patientId).LifeState == "Unconscious") return;
-            Rescuing = null;
-            // The nearer fighter can stall outside potion reach when the elite
-            // blocks the approach. Keep that fighter engaged if a witch can heal.
-            var elite = o.Unit("elite").Position;
-            float DistanceSquared(string id)
-            {
-                var p = o.Unit(id).Position;
-                var x = p.X - elite.X;
-                var z = p.Z - elite.Z;
-                return x * x + z * z;
-            }
-
-            // A new casualty warrants replacing one in-flight order. Otherwise
-            // wait for a ready rescuer. A fighter can administer a potion too.
-            firstAid = o.Candidates.Where(c => c.Target != null && Fighter(c.Target)
-                    && o.Unit(c.Target).LifeState == "Unconscious"
-                    && (c.Target == NewlyDown || o.Unit(c.Unit).Ready)
-                    && !c.IsSwitch && c.Kind == BattleActionKind.UseAbility && c.Ability.Contains("Cure"))
-                .OrderByDescending(c => c.Target == NewlyDown)
-                .ThenBy(c => Fighter(c.Unit) && DistanceSquared(c.Unit) < DistanceSquared(c.Target))
-                .ThenByDescending(c => o.Unit(c.Unit).Ready)
-                .ThenByDescending(c => c.Unit == "guard")
-                .ThenByDescending(c => Fighter(c.Unit))
-                .ThenByDescending(c => c.Ability.Contains("Serious"))
-                .ThenByDescending(c => c.Ability.Contains("Moderate")).FirstOrDefault();
         }
 
         internal void Observe(BattleObservation o, OfflineBattle battle, int armor, int attack, int acTotal, int attackTotal)
@@ -121,7 +90,7 @@ namespace WotR.Testing.BattleTests
             NewlyDown = o.Units.FirstOrDefault(u => standing.Contains(u.Id) && u.LifeState == "Unconscious")?.Id;
             standing.Clear();
             foreach (var u in o.Units.Where(u => Fighter(u.Id) && u.Conscious)) standing.Add(u.Id);
-            AssignRescue(o);
+            Rescue.Observe(o, battle, NewlyDown);
             if (!down && active.Contains("down")) Revivals++;
             Track("down", down);
             Track("low", o.Units.Any(u => Fighter(u.Id) && Low(u)));
@@ -141,11 +110,23 @@ namespace WotR.Testing.BattleTests
             var two = TwoFighters(o);
             var free = two ? EvilEyeBenchmark.Choose(o, id, "eye") : DualWitchEncounter.Choose(o, id, "full");
             if (policy == "free") return free;
+            if (policy == "adaptive" && Rescuing != null)
+            {
+                if (Rescue.Order?.Unit == id) return Rescue.Order;
+                if (Rescuing == id)
+                {
+                    // Leave a progressing cure alone. On handoff, give the old
+                    // rescuer a normal attack so the stale approach can end.
+                    if (Rescue.Order == null) return BattleAction.Wait(id);
+                    return o.Candidates.FirstOrDefault(c => c.Unit == id && c.Kind == BattleActionKind.Attack
+                        && c.Target == "elite" && c.Variant == null) ?? BattleAction.Wait(id);
+                }
+            }
             // Keep Heroism in a damage race. A low fighter who still has
             // extra attacks is worth an additional healing action.
             if (policy == "adaptive" && active.Contains("rush"))
                 policy = o.Units.Any(u => Fighter(u.Id) && Hasted(u) && Low(u)) ? "sustain" : "hero";
-            if (policy == "adaptive" && firstAid?.Unit == id) return firstAid;
+            if (policy == "adaptive" && Rescue.Order?.Unit == id) return Rescue.Order;
             if (!me.Ready) return policy == "adaptive" ? free : BattleAction.Wait(id);
             var mine = o.Candidates.Where(c => c.Unit == id && !c.IsSwitch && !c.AnyPoint).ToArray();
             var basic = mine.FirstOrDefault(c => c.Kind == BattleActionKind.Attack && c.Target == "elite" && c.Variant == null)
@@ -229,8 +210,7 @@ namespace WotR.Testing.BattleTests
                 if (action.Target != null && Fighter(action.Target) && !o.Unit(action.Target).Conscious
                     && action.Ability.Contains("Cure"))
                 {
-                    Rescuing = action.Unit;
-                    patientId = action.Target;
+                    Rescue.Record(o, action);
                 }
                 if (action.Target == "elite" && slot.Blueprint.EndsWith("EvilEyeACAbility", StringComparison.Ordinal))
                     pending[action.Unit] = (true, armorCount);

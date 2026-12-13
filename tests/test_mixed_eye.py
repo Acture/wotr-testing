@@ -58,13 +58,15 @@ class MixedTests(unittest.TestCase):
 		self.assertGreater(min(train), c["calibration"]["limit"])
 		self.assertEqual(len(train), sum(j["episodes"] for j in demos))
 		for f in c["families"]:
+			settings = dict(f, rescue=c["rescue"])
 			quota = (
-				sum(j["episodes"] for j in demos if j["family"] == f) - c["synthesis"]["reserve"]
+				sum(j["episodes"] for j in demos if j["family"] == settings)
+				- c["synthesis"]["reserve"]
 			)
 			self.assertEqual(quota * 100, c["synthesis"]["episodes"] * f["weight"])
 			arms = {}
 			for j in test:
-				if j["family"] == f:
+				if j["family"] == settings:
 					arms.setdefault(j["policy"], []).extend(
 						range(j["seed"], j["seed"] + j["episodes"])
 					)
@@ -73,6 +75,13 @@ class MixedTests(unittest.TestCase):
 				self.assertEqual(seeds, arms["adaptive"])
 				self.assertGreaterEqual(len(set(seeds)), 200)
 				self.assertTrue(train.isdisjoint(seeds))
+
+	def test_historical_config_preserves_original_jobs(self):
+		del self.config["rescue"]
+		for stage in ("synthesis", "evaluation"):
+			for job in mixed_eye.plan(self.config, stage):
+				self.assertIn(job["family"], self.config["families"])
+				self.assertNotIn("rescue", job["family"])
 
 	def test_overlapping_seeds_and_fractional_episodes_fail(self):
 		self.config["synthesis"]["episodes"] = 13

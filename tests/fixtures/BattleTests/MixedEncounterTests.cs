@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Kingmaker.UnitLogic.Parts;
 using WotR.Testing.Offline;
 using Xunit;
 
@@ -23,6 +24,35 @@ namespace WotR.Testing.BattleTests
                 { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(3) });
             mix.Prepare(env.Battle);
             return env;
+        }
+
+        [Fact]
+        public void LeavingCombatWithAnUndeliveredTouchOfFatigueReleasesTheCharge()
+        {
+            game.RequireGame();
+            var setup = Opening(0);
+            using var env = BattleEnvironment.Start(setup.Scenario(), 5001, new BattleEnvironmentOptions
+                { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(1.0 / 30) });
+            setup.Prepare(env.Battle);
+            var witch = env.Battle.Unit("witch");
+            var o = env.Observe();
+            var cast = o.Candidates.Single(c => c.Unit == "witch" && c.Target == "elite"
+                && c.Ability?.EndsWith(":TouchOfFatigueCast") == true && c.Kind == BattleActionKind.UseAbility);
+            env.Step(o.Commandable.Select(id => id == "witch" ? cast : BattleAction.Wait(id)));
+            for (var i = 0; i < 300 && witch.Get<UnitPartTouch>() == null; i++)
+                env.Battle.Run(TimeSpan.FromSeconds(1.0 / 30));
+            Assert.True(witch.IsInCombat);
+            var charge = Assert.IsType<UnitPartTouch>(witch.Get<UnitPartTouch>()).Ability;
+            Assert.NotNull(charge.Spellbook);
+            Assert.Equal(0, charge.Data.SpellLevel);
+            long Hits() => Boundaries.Snapshot().Single(b => b.Id == "held-touch-lifetime").Hits;
+            var before = Hits();
+            RuleScope.Run("leave combat with held cantrip", () => witch.CombatState.LeaveCombat());
+            Assert.Equal(before + 1, Hits());
+            Assert.Null(witch.Get<UnitPartTouch>());
+            Assert.True(charge.IsDisposed);
+            Assert.Null(charge.Spellbook);
+            Assert.Equal(o.Unit("witch").SpellSlots, env.Observe().Unit("witch").SpellSlots);
         }
 
         [Theory]
@@ -113,29 +143,54 @@ namespace WotR.Testing.BattleTests
             Assert.Equal(3, fall.EyeBefore);
         }
 
+        private static MixedEncounter CrowdedMelee() => new()
+        {
+            Name = "blocked-approach", TwoFighters = true, Armor = 33, Hp = 140, Strength = 22, Will = 5,
+            Haste = 25, EnemyHaste = 20, WitchX = 44, WitchZ = -68, FastHealing = 5,
+            SpellResistance19 = true, FallMinSeconds = 9, FallMaxSeconds = 15,
+        };
+
         [Theory]
         [InlineData(68009, "fighter2", "witch")]
         [InlineData(68010, "fighter2", "witch")]
         [InlineData(68002, "fighter", "fighter2")]
-        public void TheNearerFighterHoldsTheLineWhileTheOtherRescuerHeals(int seed, string patient, string rescuer)
+        [InlineData(68003, "fighter2", "fighter")]
+        public void RescueKeepsTheFasterApproachInEitherDirection(int seed, string patient, string rescuer)
         {
             game.RequireGame();
-            var setup = new MixedEncounter
-            {
-                Name = "blocked-approach", TwoFighters = true, Armor = 33, Hp = 140, Strength = 22, Will = 5,
-                Haste = 25, EnemyHaste = 20, WitchX = 44, WitchZ = -68, FastHealing = 5,
-                SpellResistance19 = true, FallMinSeconds = 9, FallMaxSeconds = 15,
-            };
-            var fall = RunToRecovery(setup, seed);
+            var p = new MixedPolicy();
+            var fall = RunToRecovery(CrowdedMelee(), seed, p);
             Assert.Equal(patient, fall.Target);
             Assert.Equal(0, fall.Response);
             Assert.Equal(rescuer, fall.Responder);
             Assert.NotNull(fall.CureAct);
             Assert.True(fall.HealEffect >= fall.CureAct);
             Assert.True(fall.Recovered >= fall.HealEffect);
+            Assert.Empty(p.Stalls);
         }
 
-        private static MidfightFall RunToRecovery(MixedEncounter setup, int seed)
+        [Theory]
+        [InlineData(68009, "fighter")]
+        [InlineData(68010, "fighter")]
+        [InlineData(64591, "fighter2")]
+        public void AStalledPotionOrderHandsOffToALegalCure(int seed, string fighter)
+        {
+            game.RequireGame();
+            var p = new MixedPolicy();
+            var fall = RunToRecovery(CrowdedMelee(), seed, p, fighter);
+            Assert.Equal(fighter, fall.Responder);
+            var stall = Assert.Single(p.Stalls);
+            Assert.Equal(fighter, stall.Unit);
+            Assert.True(stall.EmptyPath);
+            Assert.True(stall.Distance > 1.61);
+            Assert.Equal("witch", stall.Replacement);
+            Assert.True(stall.RecoveredStep > stall.Step);
+            Assert.True(fall.HealEffect >= fall.CureAct);
+            Assert.True(fall.Recovered >= fall.HealEffect);
+        }
+
+        private static MidfightFall RunToRecovery(MixedEncounter setup, int seed, MixedPolicy p = null,
+            string firstPotion = null)
         {
             using var env = Start(setup, seed);
             var o = env.Observe();
@@ -144,16 +199,24 @@ namespace WotR.Testing.BattleTests
             env.Battle.Subscribe(fall);
             Assert.Equal(setup.Schedule(o.Seed).Delay, fall.Delay);
             Assert.InRange(fall.Delay, 9, 15);
-            var p = new MixedPolicy();
+            p ??= new MixedPolicy();
             for (var i = 0; i < 80 && !fall.Recovered.HasValue; i++)
             {
                 o = fall.Advance(env, o, start, () => 3, () => 2);
                 p.Observe(o, env.Battle, 0, 0, 0, 0);
                 var actions = o.Commandable.Select(id => p.Choose(o, id, "adaptive")).ToArray();
+                // Reproduce the old order even when the current teacher prefers the witch.
+                if (firstPotion != null && fall.DownAt.HasValue && !fall.Response.HasValue)
+                {
+                    var potion = o.Candidates.First(c => c.Unit == firstPotion && c.Target == fall.Target
+                        && c.Kind == BattleActionKind.UseAbility && c.Ability.Contains("CureSeriousWoundsCast"));
+                    actions = o.Commandable.Select(id => id == firstPotion ? potion : BattleAction.Wait(id)).ToArray();
+                }
                 fall.Record(actions);
                 p.Record(o, actions);
                 var result = env.Step(actions);
                 o = result.Observation;
+                p.Rescue.AfterStep(o);
                 fall.AfterStep(o);
                 if (result.Ended) break;
             }
@@ -209,8 +272,14 @@ namespace WotR.Testing.BattleTests
             p.Record(o, new[] { zap });
             Assert.Equal(1, p.HarmfulAlly);
             Assert.Equal(1, p.HarmfulDown);
+            o = env.Step(o.Commandable.Select(id => id == "guard" ? save : BattleAction.Wait(id))).Observation;
             for (var step = 0; step < 12 && !o.Unit("fighter").Conscious; step++)
-                o = env.Step(o.Commandable.Select(id => p.Choose(o, id, "adaptive"))).Observation;
+            {
+                p.Observe(o, env.Battle, 0, 0, 0, 0);
+                var actions = o.Commandable.Select(id => p.Choose(o, id, "adaptive")).ToArray();
+                p.Record(o, actions);
+                o = env.Step(actions).Observation;
+            }
             Assert.True(o.Unit("fighter").Conscious);
             Assert.True(o.Unit("guard").SpellSlots["WitchSpellbook:4"] < 3);
         }

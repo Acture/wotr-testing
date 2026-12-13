@@ -21,6 +21,8 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
+ENTITY_FEATURES = 25
+CANDIDATE_FEATURES = 22
 
 
 def duration(value: str | None) -> float:
@@ -51,6 +53,7 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 	entities = []
 	for u in units:
 		eye = [b for b in u["buffs"] if b["name"] == "WitchHexEvilEyeACBuff"]
+		attack = [b for b in u["buffs"] if b["name"] == "WitchHexEvilEyeAttackBuff"]
 		weapon = u["controls"]["weaponSets"][u["controls"]["weaponSet"]].get("primary") or ""
 		entities.append(
 			[
@@ -74,6 +77,11 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 				sum(u["spellSlots"].values()) / 30,
 				float("bow" in weapon.lower() or "sling" in weapon.lower()),
 				float(any("EvilEyeACAbility" in s["blueprint"] for s in u["slots"])),
+				float(u["id"] == "witch"),
+				float(u["id"] == "guard"),
+				float(obs["step"] == 0),
+				float(bool(attack)),
+				min(10, max((duration(b["remaining"]) / 6 for b in attack), default=0)),
 			]
 		)
 	indices = options(obs, unit)
@@ -104,6 +112,7 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 				s.get("dc", 0) / 30,
 				s.get("rangeMeters", 0) / 30,
 				float("EvilEyeACAbility" in s.get("blueprint", "")),
+				float("EvilEyeAttackAbility" in s.get("blueprint", "")),
 			]
 		)
 		tokens.append(vocabulary.get(s.get("blueprint", c["kind"]), 0))
@@ -112,18 +121,23 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int]) -> tuple:
 
 
 class Policy(nn.Module):
-	def __init__(self, vocabulary_size: int, width: int = 48) -> None:
+	def __init__(self, vocabulary_size: int, width: int = 48, *, legacy: bool = False) -> None:
 		super().__init__()
-		self.entity = nn.Linear(20, width)
+		# Older checkpoints use the same feature order up to the new role and attack fields.
+		self.entity = nn.Linear(20 if legacy else ENTITY_FEATURES, width)
+		self.candidate_features = 21 if legacy else CANDIDATE_FEATURES
 		layer = nn.TransformerEncoderLayer(
 			width, 4, width * 2, dropout=0, batch_first=True, norm_first=True
 		)
 		self.encoder = nn.TransformerEncoder(layer, 2, enable_nested_tensor=False)
 		self.ability = nn.Embedding(vocabulary_size, 16)
-		self.scorer = nn.Sequential(nn.Linear(width * 3 + 37, 64), nn.GELU(), nn.Linear(64, 1))
+		input_size = width * 3 + self.candidate_features + self.ability.embedding_dim
+		self.scorer = nn.Sequential(nn.Linear(input_size, 64), nn.GELU(), nn.Linear(64, 1))
 
 	def forward(self, batch: tuple) -> torch.Tensor:
 		entities, features, tokens, targets, active, entity_mask, candidate_mask = batch
+		entities = entities[..., : self.entity.in_features]
+		features = features[..., : self.candidate_features]
 		hidden = self.encoder(self.entity(entities), src_key_padding_mask=entity_mask)
 		pool = (hidden * (~entity_mask).unsqueeze(-1)).sum(1) / (~entity_mask).sum(1, keepdim=True)
 		actor = hidden[torch.arange(len(hidden), device=hidden.device), active]
@@ -144,8 +158,8 @@ class Policy(nn.Module):
 
 def collate(rows: list[tuple], device: str) -> tuple:
 	b, n, c = len(rows), max(len(r[0]) for r in rows), max(len(r[1]) for r in rows)
-	entities = np.zeros((b, n, 20), np.float32)
-	features = np.zeros((b, c, 21), np.float32)
+	entities = np.zeros((b, n, ENTITY_FEATURES), np.float32)
+	features = np.zeros((b, c, CANDIDATE_FEATURES), np.float32)
 	tokens = np.zeros((b, c), np.int64)
 	targets = np.zeros((b, c), np.int64)
 	active = np.zeros(b, np.int64)
@@ -265,7 +279,7 @@ def serve(args: argparse.Namespace) -> None:
 	torch.set_num_threads(1)
 	checkpoint = torch.load(args.model, map_location="cpu", weights_only=True)
 	vocab = checkpoint["vocabulary"]
-	model = Policy(len(vocab))
+	model = Policy(len(vocab), legacy=checkpoint["model"]["entity.weight"].shape[1] == 20)
 	model.load_state_dict(checkpoint["model"])
 	model.eval()
 

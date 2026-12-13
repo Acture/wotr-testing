@@ -5,6 +5,11 @@
 - The Evil Eye benchmark now defaults to a tougher elite and two temporarily
   hasted fighters. It pairs the improved teacher with hex-banned, Divine Zap
   and basic attack controls. The original encounter and script remain available.
+- Use `Measure-EvilEye.ps1 -Encounter 3v1` for one fighter and two witches
+  maintaining separate AC and attack penalties. Compare six scripted policies
+  with per-witch command counts and coverage for both hexes. Use
+  `-NoDemonstrations` to keep full observations without exporting training data.
+  The cloning example learns both roles and can load earlier checkpoints.
 - Added optional `BattleEnvironmentOptions.IncludeUnitPaths` and
   `IncludeSlotDetails` for scripts that can omit those observations. Both
   default to true.

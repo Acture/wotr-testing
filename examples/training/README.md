@@ -135,22 +135,42 @@ include full enemy state, so these are privileged-information demonstrations.
 The driver refuses to overwrite an existing output directory; it never installs
 mods, starts the player, or uploads data. Keep reports and demonstrations local.
 
-## Evil Eye encounter and behavior cloning
+## Evil Eye encounters and behavior cloning
 
-`EvilEyeBenchmark` uses two level-5 fighters and the level-8 Ember witch preset
-against one elite cultist on Core, in real time. The witch starts with no finite
-spell slots: the setup spends spontaneous slots through the game's spellbook API.
-She retains her crossbow, cantrips, hexes and consumables. In the default
-`hasted` encounter both fighters start at Strength 26 with 12 rounds of Haste.
+`Measure-EvilEye.ps1` runs `EvilEyeBenchmark` against one elite cultist on Core,
+in real time. Choose `hasted` to study how two fighters exploit a short window
+of lower AC. Choose `3v1` to test whether a second witch can keep one fighter
+alive by lowering the elite's attack bonus. Each witch starts with zero finite
+spell slots. Setup spends spontaneous slots and marks prepared slots unavailable
+after each reset. The game still offers cantrips, hexes, items and basic attacks.
+
+Run these commands from the repository root in PowerShell 7 on Windows with
+the [offline inputs](../../docs/offline.md#inputs) and Python 3.11+. Each command
+runs six policies on the same 20 consecutive seeds, starting at `-Seed`. Use a
+fresh output directory for each run.
+
+```powershell
+./examples/training/Measure-EvilEye.ps1 -Encounter hasted -Seed 13001 -Episodes 20 `
+    -Policies eye,banned,zap,attacks,zap-held,hex-only -SummaryOnly `
+    -OutputDirectory artifacts/eye-hasted
+./examples/training/Measure-EvilEye.ps1 -Encounter 3v1 -Seed 14001 -Episodes 20 `
+    -NoDemonstrations -NoBuild -OutputDirectory artifacts/eye-3v1
+```
+
+`-Policies` selects a subset or adds optional policies. Omit it to use the
+encounter defaults. The driver rejects duplicate or incompatible policies before
+building. `-NoBuild` reuses the Release fixture from a previous build.
+`-EnemyBaseAC`, `-EnemyBaseHP` and `-EnemyBaseStrength` override the elite's
+base stats. Freeze these settings before evaluating fresh seeds.
+
+### Two fighters and one witch (`hasted`, the default)
+
+Both level-5 fighters start at Strength 26 with 12 rounds of Haste.
 The extra attacks give the party a limited window to exploit the AC penalty.
 The elite's larger HP pool makes small amounts of direct damage less effective.
 Its base AC 30, HP 93, Strength 20 and Will 30 become AC 36, HP 104, Strength 22
-and Will 32 with the preset's modifiers on game 2.7.0. The witch's Evil Eye
-reduces AC by 4. Successful saves shorten its duration through the game's rules.
-
-```powershell
-pwsh -NoProfile -File examples/training/Measure-EvilEye.ps1 -Episodes 200 -Seed 5001 -SummaryOnly
-```
+and Will 32 with the preset's modifiers on game 2.7.0. The level-8 Ember preset
+supplies the witch.
 
 The four default policies use identical units and seeds. Both fighters use
 basic attacks. For `eye` and `banned` the second fighter waits at the first decision.
@@ -172,35 +192,85 @@ That encounter has unbuffed Strength 16 fighters and base enemy AC 25 and HP 19.
 `original-eye` waits for the hex to expire and uses no cantrips. The legacy
 `no-eye` name remains an alias for `attacks`.
 
-`-EnemyBaseAC`, `-EnemyBaseHP` and `-EnemyBaseStrength` change the encounter for
-calibration. Freeze these settings before evaluating fresh seeds.
+### One fighter and two witches (`3v1`)
+
+The level-5 fighter starts at Strength 26, AC 27 and 64 HP with 15 rounds of
+Haste. Two different peasant blueprints gain eight witch levels, a light
+crossbow and Evil Eye. Both have base AC 22, Intelligence 20 and Constitution 14.
+Racial modifiers can vary with the seed. The elite starts with 18 rounds of
+Haste and Fast Healing 2. Its base AC 27, HP 53, Strength 20, Will 30 and
+Fortitude 20 become AC 34, HP 64, Strength 22, Will 32 and Fortitude 21.
+
+At level 8 the AC and attack variants each impose a penalty of 4. The third
+variant lowers all three saves by 4 and remains available to both witches.
+A successful Will save shortens the hex to one round. On failure it lasts
+three rounds plus the witch's Intelligence modifier. The witches queue a refresh
+when the remaining time falls to the standard action cooldown plus 1.15 seconds.
+They use Divine Zap during longer gaps (over 6.5 seconds) and when the fighter
+falls. The fighter waits once at the opening of `full` and `ac`, then attacks.
+In the other policies the fighter attacks immediately.
+
+| Default policy | Witch A (`witch`) | Witch B (`guard`) |
+| --- | --- | --- |
+| `full` | Maintain the AC penalty | Maintain the attack penalty |
+| `ac` | Maintain the AC penalty | Divine Zap |
+| `atk` | Divine Zap | Maintain the attack penalty |
+| `basic` | Basic attacks | Basic attacks |
+| `zap` | Divine Zap | Divine Zap |
+| `potlaugh` | Racial Hideous Laughter when available, otherwise Divine Zap | Same as A |
+
+In `potlaugh` the fighter prioritizes a Cure Serious Wounds potion, then a
+Cure Moderate Wounds potion, at 43 HP or less. This is the strongest of the
+tested non-hex alternatives in calibration. Other tactics may perform better.
+In this encounter the cantrip fallback order is Divine Zap, Acid Splash,
+Ray of Frost, then a basic attack, subject to legal candidates.
+
+### Observations and results
 
 Each policy writes `*.episodes.jsonl`. Failed, truncated and dirty episodes stay
-separate from victories and losses. A battle has a 360-game-second limit. The
+separate from victories and losses. The `3v1` summary also counts draws separately
+and uses only decisive fights for its win rate. Scripted battles stop at 1,000
+steps or 360 game seconds, checked at decision boundaries. The
 summary includes Wilson 95% intervals, elapsed seconds / 6 as rounds, HP lost,
-finite resources consumed, actual witch commands, hex and Divine Zap counts, buff
-applications, and the fraction of game time the elite has the AC hex. Coverage
-comes from the game's buff-added/removed events. `-SummaryOnly` skips demonstrations,
-paths to other units and slot descriptions. Use the same mode throughout a
-comparison. Omit this switch to export full `eye` demonstrations from clean
-completed episodes, including losses. Evaluating `bc` requires full observations.
-Keep these large, privileged-state datasets local.
+finite resources consumed and actual commands per witch. `mean_eye_casts` counts
+all Evil Eye variants. `mean_eye_coverage` measures the AC hex and
+`mean_attack_coverage` measures the attack hex. Each is the mean fraction of
+game time the elite had that buff, from the game's buff-added/removed events.
+
+`-NoDemonstrations` keeps the full observations. `-SummaryOnly` also omits paths
+to other units and slot descriptions. Keep this mode fixed within a comparison
+because path queries can drain the A* queue. Omit both switches to export
+`eye` or `full` demonstrations from clean completed episodes, including losses.
+Evaluating `bc` requires full observations. Keep all reports, demonstrations
+and models local.
+
+### Train and evaluate a clone
 
 Train a small clone from one or more clean teacher demonstration files (requires
 PyTorch and NumPy in the selected Python environment):
 
 ```powershell
+./examples/training/Measure-EvilEye.ps1 -Encounter hasted -Policies eye `
+    -Seed 5001 -Episodes 50 -OutputDirectory artifacts/eye
+./examples/training/Measure-EvilEye.ps1 -Encounter 3v1 -Policies full `
+    -Seed 32001 -Episodes 50 -NoBuild -OutputDirectory artifacts/dual
 python examples/training/clone_teacher.py train `
-    --data artifacts/teacher/teacher.demonstrations.jsonl artifacts/eye/eye.demonstrations.jsonl `
-    --output artifacts/clone/model.pt --epochs 18 --device cpu
+    --data artifacts/eye/eye.demonstrations.jsonl artifacts/dual/full.demonstrations.jsonl `
+    --output artifacts/clone/model.pt --epochs 18 --seed 482 --device cpu
 python examples/training/clone_teacher.py serve --model artifacts/clone/model.pt
 ```
 
-While that loopback service runs, evaluate the clone in another terminal:
+To repeat the dual-witch training mix, replace the first input above with
+`teacher.demonstrations.jsonl` from `Measure-ScriptedTeacher.ps1 -Seed 2001 -Episodes 200`.
+The trainer also accepts a single input, including demonstrations from
+`-Encounter original`. The service can load earlier single-witch checkpoints.
+
+While that loopback service runs, evaluate the clone in another terminal.
+Choose `-Encounter hasted` to compare against `eye` or `-Encounter 3v1` for `full`.
 
 ```powershell
-pwsh -NoProfile -File examples/training/Measure-EvilEye.ps1 `
-    -Policies bc -Episodes 200 -Seed 1000001 -BcPort 18942
+./examples/training/Measure-EvilEye.ps1 -Encounter 3v1 `
+    -Policies bc -Episodes 20 -Seed 14001 -BcPort 18942
 ```
 
 The model has a two-layer, width-48, four-head entity Transformer and a shared
@@ -218,8 +288,10 @@ The benchmark compares clone actions with the scripted teacher on the clone's
 own visited states. This agreement includes waits, and is distinct from
 validation accuracy on recorded demonstrations. Reports also count actual hex
 use and coverage; high imitation accuracy alone does not establish win rate.
-The model uses full enemy state and an explicit AC-hex feature, so this is a
-small warm-start experiment, not a general tactical agent or player validation.
+The model uses full enemy state, witch role and opening-step flags, the presence
+and remaining duration of each assigned hex, and flags for AC and attack hex
+candidates. Legal targets can include allies, so a clone may direct a harmful
+ability at a teammate. These constructed encounters only test offline behavior.
 The native AI's command schedule differs from the three-second scripted/clone
 decision interval. Seed-matched battles do not force the same random draws once
 policies take different actions.

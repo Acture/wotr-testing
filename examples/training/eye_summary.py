@@ -37,19 +37,24 @@ def summarize(rows: list[dict]) -> dict:
 	seeds = [r["seed"] for r in rows]
 	if len(seeds) != len(set(seeds)):
 		raise ValueError("Duplicate seeds in one policy")
-	valid = [
+	complete = [
 		r
 		for r in rows
 		if r["valid"] and not r["error"] and not r["truncated"] and not r["cleanupFailed"]
 	]
+	# The dual-witch comparison scores only decisive fights. Preserve the older denominator.
+	dual = bool(rows) and rows[0].get("encounter") == "3v1"
+	valid = [r for r in complete if r["winner"] in ("party", "enemies")] if dual else complete
 	n = len(valid)
 	wins = sum(r["winner"] == "party" for r in valid)
 	acts: Counter = Counter()
 	witch_acts: Counter = Counter()
+	guard_acts: Counter = Counter()
 	resources: Counter = Counter()
 	for row in valid:
 		acts.update(row.get("acted", {}))
 		witch_acts.update(row.get("witchActed", {}))
+		guard_acts.update(row.get("guardActed") or {})
 		resources.update(row.get("consumed", {}))
 
 	def mean(key: str) -> float | None:
@@ -71,7 +76,7 @@ def summarize(rows: list[dict]) -> dict:
 		"valid": n,
 		"wins": wins,
 		"losses": sum(r["winner"] == "enemies" for r in valid),
-		"draws": sum(r["winner"] == "draw" for r in valid),
+		"draws": sum(r["winner"] == "draw" for r in complete),
 		"win_rate": wins / n if n else None,
 		"wilson95": wilson(wins, n),
 		"environment_errors": sum(bool(r["error"]) for r in rows),
@@ -81,6 +86,8 @@ def summarize(rows: list[dict]) -> dict:
 		"mean_hp_lost": mean("hpLost"),
 		"resources_per_episode": {k: v / n for k, v in resources.items()} if n else {},
 		"mean_eye_casts": eyes / n if n else None,
+		"mean_ac_casts": acts["UnitUseAbility:WitchHexEvilEyeACAbility"] / n if n else None,
+		"mean_attack_casts": acts["UnitUseAbility:WitchHexEvilEyeAttackAbility"] / n if n else None,
 		"mean_zap_casts": acts[zap] / n if n else None,
 		"episodes_using_zap": sum(r.get("acted", {}).get(zap, 0) > 0 for r in valid),
 		"episodes_using_eye": eye_episodes,
@@ -90,6 +97,11 @@ def summarize(rows: list[dict]) -> dict:
 		"time_weighted_eye_coverage": sum(r.get("eyeSeconds", 0) for r in valid) / seconds
 		if seconds
 		else None,
+		"mean_attack_applications": mean("attackApplications"),
+		"mean_attack_coverage": mean("attackCoverage"),
+		"time_weighted_attack_coverage": sum(r.get("attackSeconds", 0) for r in valid) / seconds
+		if seconds
+		else None,
 		"eye_fraction_of_attack_or_ability_acts": eyes / offensive if offensive else None,
 		"teacher_agreement": sum(r.get("agreement", 0) for r in valid) / comparisons
 		if comparisons
@@ -97,6 +109,9 @@ def summarize(rows: list[dict]) -> dict:
 		"agreement_comparisons": comparisons,
 		"acted": dict(acts),
 		"witch_acted": dict(witch_acts) if n and all("witchActed" in r for r in valid) else None,
+		"guard_acted": dict(guard_acts)
+		if n and all(r.get("guardActed") is not None for r in valid)
+		else None,
 		"native_ai_acts": sum(r.get("byAi", 0) for r in valid),
 		"seeds": seeds,
 	}

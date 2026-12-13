@@ -1,24 +1,37 @@
 param(
     [ValidateRange(1, 10000)][int]$Episodes = 200,
     [ValidateRange(0, 2147473647)][int]$Seed = 5001,
-    [ValidateSet('eye', 'banned', 'zap', 'attacks', 'hex-only', 'zap-held', 'original-eye', 'no-eye', 'game-ai', 'bc')]
-    [string[]]$Policies = @('eye', 'banned', 'zap', 'attacks'),
+    [ValidateNotNullOrEmpty()][string[]]$Policies,
     [ValidateRange(1024, 65535)][int]$BcPort = 18942,
     [int]$EnemyBaseAC,
     [ValidateRange(1, 1000)][int]$EnemyBaseHP,
     [ValidateRange(1, 100)][int]$EnemyBaseStrength = 20,
     [string]$OutputDirectory,
     [switch]$NoBuild,
-    [ValidateSet('hasted', 'original')][string]$Encounter = 'hasted',
-    [switch]$SummaryOnly
+    [ValidateSet('hasted', 'original', '3v1')][string]$Encounter = 'hasted',
+    [switch]$SummaryOnly,
+    [switch]$NoDemonstrations
 )
 $ErrorActionPreference = 'Stop'
 $Encounter = $Encounter.ToLowerInvariant()
+if ($Encounter -eq '3v1') {
+    $defaults = @('full', 'ac', 'atk', 'basic', 'zap', 'potlaugh')
+    $allowed = $defaults + 'bc'
+    $ac, $hp = 27, 53
+} else {
+    $defaults = @('eye', 'banned', 'zap', 'attacks')
+    $allowed = $defaults + @('hex-only', 'zap-held', 'original-eye', 'no-eye', 'game-ai', 'bc')
+    if ($Encounter -eq 'hasted') { $ac, $hp = 30, 93 } else { $ac, $hp = 25, 19 }
+}
+if (-not $Policies) { $Policies = $defaults }
 $Policies = @($Policies | ForEach-Object { $_.ToLowerInvariant() })
+foreach ($policy in $Policies) {
+    if ($policy -notin $allowed) { throw "Unsupported policy '$policy' for $Encounter. Choose from $($allowed -join ', ')." }
+}
 if ($SummaryOnly -and $Policies -contains 'bc') { throw 'Cloning requires the full candidate list.' }
 if (($Policies | Sort-Object -Unique).Count -ne $Policies.Count) { throw 'Duplicate policy.' }
-if (-not $PSBoundParameters.ContainsKey('EnemyBaseAC')) { $EnemyBaseAC = if ($Encounter -eq 'hasted') { 30 } else { 25 } }
-if (-not $PSBoundParameters.ContainsKey('EnemyBaseHP')) { $EnemyBaseHP = if ($Encounter -eq 'hasted') { 93 } else { 19 } }
+if (-not $PSBoundParameters.ContainsKey('EnemyBaseAC')) { $EnemyBaseAC = $ac }
+if (-not $PSBoundParameters.ContainsKey('EnemyBaseHP')) { $EnemyBaseHP = $hp }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo ('artifacts/evil-eye-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
@@ -30,7 +43,7 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 }
 $names = @('WOTR_EYE_OUT', 'WOTR_EYE_EPISODES', 'WOTR_EYE_SEED', 'WOTR_EYE_POLICY', 'WOTR_BC_PORT',
-    'WOTR_EYE_AC', 'WOTR_EYE_HP', 'WOTR_EYE_STR', 'WOTR_EYE_ENCOUNTER', 'WOTR_EYE_COMPACT')
+    'WOTR_EYE_AC', 'WOTR_EYE_HP', 'WOTR_EYE_STR', 'WOTR_EYE_ENCOUNTER', 'WOTR_EYE_COMPACT', 'WOTR_EYE_NO_DEMOS')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
@@ -43,7 +56,9 @@ try {
     $env:WOTR_EYE_STR = "$EnemyBaseStrength"
     $env:WOTR_EYE_ENCOUNTER = $Encounter
     $env:WOTR_EYE_COMPACT = [int]$SummaryOnly.IsPresent
+    $env:WOTR_EYE_NO_DEMOS = [int]$NoDemonstrations.IsPresent
     @{ encounter = $Encounter; summaryOnly = $SummaryOnly.IsPresent;
+        noDemonstrations = $NoDemonstrations.IsPresent;
         episodes = $Episodes; seed = $Seed; policies = $Policies; enemyBaseAC = $EnemyBaseAC;
         enemyBaseHP = $EnemyBaseHP; enemyBaseStrength = $EnemyBaseStrength } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'configuration.json')

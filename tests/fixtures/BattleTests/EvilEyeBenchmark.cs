@@ -25,8 +25,10 @@ namespace WotR.Testing.BattleTests
 
         private static int Setting(string name, int fallback) => int.Parse(Environment.GetEnvironmentVariable(name) ?? fallback.ToString());
 
-        private const string Haste = "03464790f40c3c24aa684b57155f3280";
+        internal const string Haste = "03464790f40c3c24aa684b57155f3280";
+        internal const string EvilEye = "a977bcfb36169d447914f084793cac2c";
         private const string ArmorHex = "WitchHexEvilEyeACBuff";
+        private const string AttackHex = "WitchHexEvilEyeAttackBuff";
 
         private static BattleScenario Scenario(bool controlled, bool hasted = true)
         {
@@ -45,7 +47,7 @@ namespace WotR.Testing.BattleTests
                 f2.WithBuff(Haste, 12);
             }
             var w = s.Unit("witch", "party", "f788399ee58cbed408e9f87608ca8460")
-                .WithFact("a977bcfb36169d447914f084793cac2c")
+                .WithFact(EvilEye)
                 .At(44, 40, -68);
             s.Companions.Add("witch");
             s.Companions.Add("fighter2");
@@ -57,10 +59,11 @@ namespace WotR.Testing.BattleTests
             return s;
         }
 
-        private static void Prepare(OfflineBattle battle)
+        internal static void Prepare(OfflineBattle battle)
         {
-            // An encounter after the witch has spent her finite spells. Use the spellbook's spending API.
-            foreach (var book in battle.Unit("witch").Spellbooks)
+            // Spend finite spells on every reset. Leave cantrips, hexes and items available.
+            var witches = battle.Units.Where(u => u.Id is "witch" or "guard");
+            foreach (var book in witches.SelectMany(u => u.Unit.Spellbooks))
                 for (var level = 1; level <= book.MaxSpellLevel; level++)
                 {
                     if (book.Blueprint.Spontaneous)
@@ -113,20 +116,25 @@ namespace WotR.Testing.BattleTests
         private sealed class Coverage : IUnitBuffHandler
         {
             private readonly Kingmaker.EntitySystem.Entities.UnitEntityData target;
-            internal Coverage(OfflineBattle battle) => target = battle.Unit("elite");
+            private readonly string name;
+            internal Coverage(OfflineBattle battle, string name)
+            {
+                target = battle.Unit("elite");
+                this.name = name;
+            }
             internal double Seconds;
             internal int Applications;
             private double? since;
             private static double Now => Game.Instance.Player.GameTime.TotalSeconds;
             public void HandleBuffDidAdded(Buff buff)
             {
-                if (buff.Owner.Unit != target || buff.Blueprint.name != ArmorHex) return;
+                if (buff.Owner.Unit != target || buff.Blueprint.name != name) return;
                 Applications++;
                 since ??= Now;
             }
             public void HandleBuffDidRemoved(Buff buff)
             {
-                if (buff.Owner.Unit != target || buff.Blueprint.name != ArmorHex || !since.HasValue) return;
+                if (buff.Owner.Unit != target || buff.Blueprint.name != name || !since.HasValue) return;
                 Seconds += Now - since.Value;
                 since = null;
             }
@@ -203,17 +211,22 @@ namespace WotR.Testing.BattleTests
             if (string.IsNullOrEmpty(destination)) return;
             game.RequireGame();
             Directory.CreateDirectory(destination);
-            var policy = Environment.GetEnvironmentVariable("WOTR_EYE_POLICY") ?? "eye";
-            Assert.Contains(policy, new[] { "eye", "banned", "zap", "attacks", "zap-held", "hex-only", "original-eye", "no-eye", "game-ai", "bc" });
             var encounter = Environment.GetEnvironmentVariable("WOTR_EYE_ENCOUNTER") ?? "hasted";
-            Assert.Contains(encounter, new[] { "hasted", "original" });
+            Assert.Contains(encounter, new[] { "hasted", "original", "3v1" });
+            var dual = encounter == "3v1";
+            var teacherPolicy = dual ? "full" : "eye";
+            var policy = Environment.GetEnvironmentVariable("WOTR_EYE_POLICY") ?? teacherPolicy;
+            Assert.Contains(policy, dual
+                ? new[] { "full", "ac", "atk", "basic", "zap", "potlaugh", "bc" }
+                : new[] { "eye", "banned", "zap", "attacks", "zap-held", "hex-only", "original-eye", "no-eye", "game-ai", "bc" });
+            Func<BattleObservation, string, string, BattleAction> choose = dual ? DualWitchEncounter.Choose : Choose;
             var compact = Setting("WOTR_EYE_COMPACT", 0) != 0;
             Assert.False(compact && policy == "bc", "Cloning requires the full candidate list.");
             var count = Setting("WOTR_EYE_EPISODES", 20);
             var first = Setting("WOTR_EYE_SEED", 4101);
             var controlled = policy != "game-ai";
             using var episodes = new StreamWriter(Path.Combine(destination, policy + ".episodes.jsonl"), false, new UTF8Encoding(false)) { AutoFlush = true };
-            using var demos = compact || policy != "eye" ? null :
+            using var demos = compact || policy != teacherPolicy || Setting("WOTR_EYE_NO_DEMOS", 0) != 0 ? null :
                 new StreamWriter(Path.Combine(destination, policy + ".demonstrations.jsonl"), false, new UTF8Encoding(false)) { AutoFlush = true };
             using var socket = policy == "bc" ? new TcpClient("127.0.0.1", Setting("WOTR_BC_PORT", 18942)) : null;
             using var input = socket == null ? null : new StreamReader(socket.GetStream(), Encoding.UTF8);
@@ -222,7 +235,9 @@ namespace WotR.Testing.BattleTests
             OfflineBattle battle = null;
             try
             {
-                var scenario = Scenario(controlled, encounter == "hasted");
+                var scenario = dual
+                    ? DualWitchEncounter.Scenario(Setting("WOTR_EYE_AC", 27), Setting("WOTR_EYE_HP", 53), Setting("WOTR_EYE_STR", 20))
+                    : Scenario(controlled, encounter == "hasted");
                 if (controlled)
                 {
                     env = BattleEnvironment.Start(scenario, first, new BattleEnvironmentOptions {
@@ -239,12 +254,16 @@ namespace WotR.Testing.BattleTests
                     var initial = TeacherBenchmark.Resources(battle);
                     var hp = battle.Side("party").Sum(u => u.HPLeft);
                     var start = Game.Instance.Player.GameTime.TotalSeconds;
-                    var coverage = new Coverage(battle);
+                    var coverage = new Coverage(battle, ArmorHex);
+                    var defense = new Coverage(battle, AttackHex);
                     var acts = new TeacherBenchmark.Actions(battle);
                     var witch = new TeacherBenchmark.Actions(battle, "witch");
+                    var guard = dual ? new TeacherBenchmark.Actions(battle, "guard") : null;
                     battle.Subscribe(coverage);
+                    battle.Subscribe(defense);
                     battle.Subscribe(acts);
                     battle.Subscribe(witch);
+                    if (guard != null) battle.Subscribe(guard);
                     var rows = new List<string>();
                     var steps = 0;
                     var agreement = 0;
@@ -258,7 +277,7 @@ namespace WotR.Testing.BattleTests
                             var o = env.Observe();
                             while (Winner(battle) == null && Game.Instance.Player.GameTime.TotalSeconds - start < 360)
                             {
-                                var teacher = o.Commandable.Select(id => Choose(o, id, "eye")).ToArray();
+                                var teacher = o.Commandable.Select(id => choose(o, id, teacherPolicy)).ToArray();
                                 BattleAction[] chosen;
                                 if (policy == "bc")
                                 {
@@ -266,7 +285,7 @@ namespace WotR.Testing.BattleTests
                                     var indices = JsonSerializer.Deserialize<int[]>(input.ReadLine() ?? throw new IOException("BC service disconnected"));
                                     chosen = indices.Select(i => o.Candidates[i]).ToArray();
                                 }
-                                else chosen = policy == "eye" ? teacher : o.Commandable.Select(id => Choose(o, id, policy)).ToArray();
+                                else chosen = policy == teacherPolicy ? teacher : o.Commandable.Select(id => choose(o, id, policy)).ToArray();
                                 foreach (var action in chosen)
                                 {
                                     comparisons++;
@@ -287,6 +306,7 @@ namespace WotR.Testing.BattleTests
                     truncated |= winner == null && error == null;
                     var duration = Game.Instance.Player.GameTime.TotalSeconds - start;
                     var covered = coverage.Total;
+                    var protectedTime = defense.Total;
                     var end = TeacherBenchmark.Resources(battle);
                     var consumed = initial.ToDictionary(p => p.Key, p => p.Value < 0 ? 0 : Math.Max(0, p.Value - (end.TryGetValue(p.Key, out var v) ? v : 0)));
                     var hpLost = hp - battle.Side("party").Sum(u => u.HPLeft);
@@ -301,7 +321,9 @@ namespace WotR.Testing.BattleTests
                     var valid = error == null && !truncated;
                     episodes.WriteLine(JsonSerializer.Serialize(new { schema = 1, encounter, policy, seed, valid, winner = valid ? winner : null,
                         truncated, error, cleanupFailed, steps, gameSeconds = duration, rounds = duration / 6,
-                        consumed, hpLost, acted = acts.Counts, witchActed = witch.Counts, byAi = acts.ByAi, eyeApplications = coverage.Applications,
+                        consumed, hpLost, acted = acts.Counts, witchActed = witch.Counts, guardActed = guard?.Counts, byAi = acts.ByAi,
+                        attackApplications = defense.Applications, attackSeconds = protectedTime, attackCoverage = duration > 0 ? protectedTime / duration : 0,
+                        eyeApplications = coverage.Applications,
                         eyeSeconds = covered, eyeCoverage = duration > 0 ? covered / duration : 0, agreement, comparisons,
                         demonstrations = valid ? rows.Count : 0 }, Json));
                     if (valid) foreach (var row in rows) demos.WriteLine(row);

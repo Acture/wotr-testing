@@ -23,6 +23,19 @@ namespace WotR.Testing.BattleTests
         public float WitchX { get; set; }
         public float WitchZ { get; set; }
         public int OpeningDamage { get; set; }
+        public int FallMinSeconds { get; set; }
+        public int FallMaxSeconds { get; set; }
+
+        internal MidfightFall Schedule(int seed)
+        {
+            if (FallMinSeconds == 0 && FallMaxSeconds == 0) return null;
+            if (FallMinSeconds <= 0 || FallMaxSeconds < FallMinSeconds || FallMaxSeconds >= 360 || OpeningDamage != 0)
+                throw new ArgumentException("Choose one opening or a positive mid-fight interval below the time limit.");
+            // Independent of how many rolls a particular policy consumed.
+            var random = new Random(seed ^ 0x1a63c);
+            return new MidfightFall(random.Next(FallMinSeconds, FallMaxSeconds + 1),
+                TwoFighters && random.Next(2) == 1 ? "fighter2" : "fighter");
+        }
 
         internal BattleScenario Scenario() => DualWitchEncounter.Scenario(Armor, Hp, Strength, this);
 
@@ -59,8 +72,13 @@ namespace WotR.Testing.BattleTests
             for (var frame = 0; frame < 90 && !Kingmaker.Game.Instance.Player.IsInCombat; frame++)
                 battle.Run(TimeSpan.FromSeconds(1.0 / 30));
             if (!Kingmaker.Game.Instance.Player.IsInCombat) throw new InvalidOperationException("Opening never entered combat.");
-            RuleScope.Run("opening hit", () => Rulebook.Trigger(new RuleDealDamage(battle.Unit("elite"), battle.Unit("fighter"),
-                new PhysicalDamage(new ModifiableDiceFormula(new DiceFormula(0, DiceType.Zero)), OpeningDamage, PhysicalDamageForm.Bludgeoning))));
+            Hit(battle, "fighter", OpeningDamage);
+        }
+
+        internal static void Hit(OfflineBattle battle, string target, int damage)
+        {
+            RuleScope.Run("scenario hit", () => Rulebook.Trigger(new RuleDealDamage(battle.Unit("elite"), battle.Unit(target),
+                new PhysicalDamage(new ModifiableDiceFormula(new DiceFormula(0, DiceType.Zero)), damage, PhysicalDamageForm.Bludgeoning))));
             battle.Run(TimeSpan.FromSeconds(1.0 / 30));
         }
     }

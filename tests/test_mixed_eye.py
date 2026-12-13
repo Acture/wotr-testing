@@ -82,6 +82,62 @@ class MixedTests(unittest.TestCase):
 		with self.assertRaisesRegex(ValueError, "overlapping"):
 			mixed_eye.plan(self.config, "evaluation")
 
+	def test_cross_changes_only_hp_and_hit_and_falls_share_their_parent_encounter(self):
+		families = {f["name"]: f for f in self.config["families"]}
+
+		def setup(name):
+			metadata = {"name", "weight", "challenger", "fallMinSeconds", "fallMaxSeconds"}
+			return {k: v for k, v in families[name].items() if k not in metadata}
+
+		for name, hp, hit in [("lowFresh", 75, 0), ("highHit", 144, 74), ("lowHit", 75, 74)]:
+			self.assertEqual(setup(name), dict(setup("split"), hp=hp, openingDamage=hit))
+		for parent in ("split", "twins"):
+			name = "fall" + parent.title()
+			self.assertEqual(setup(name), setup(parent))
+			self.assertGreater(families[name]["fallMinSeconds"], 0)
+		for low, high, hit in [(0, 12, 0), (24, 12, 0), (12, 360, 0), (12, 24, 74)]:
+			families["fallSplit"].update(fallMinSeconds=low, fallMaxSeconds=high, openingDamage=hit)
+			with self.assertRaisesRegex(ValueError, "mid-fight"):
+				mixed_eye.plan(self.config, "evaluation")
+
+	def test_fall_conditioning_and_coverage_across_the_hit(self):
+		def event(seed, down, response, recovery):
+			return episode(
+				seed,
+				gameSeconds=30,
+				eyeSeconds=15,
+				attackSeconds=12,
+				fall=dict(
+					downAt=down,
+					eyeBefore=5,
+					attackBefore=4,
+					response=response,
+					cureAct=None,
+					recovered=recovery,
+					resumed=None,
+					wards=1,
+					attackCover=0,
+				),
+			)
+
+		ok = event(1, 10, 0, 8)
+		late = event(2, 15, 3, None)
+		early_end = event(3, None, None, None)
+		bad = event(4, 10, 2, 9)
+		bad["truncated"] = True
+		stats = mixed_summary.summarize([ok, late, early_end, bad])
+		self.assertEqual(stats["valid"], 3)
+		fall = stats["fall"]
+		self.assertEqual(fall["observed"]["valid"], 2)
+		self.assertEqual(fall["missing"], 1)
+		self.assertEqual(fall["immediate"], 1)
+		self.assertEqual(fall["response"]["mean"], 1.5)
+		self.assertIsNone(fall["cure_act"]["mean"])
+		self.assertEqual(fall["recovery_rate"], 0.5)
+		self.assertEqual(fall["coverage"]["eye"], dict(before=10 / 25, after=20 / 35))
+		self.assertEqual(fall["coverage"]["attack"], dict(before=8 / 25, after=16 / 35))
+		self.assertIsNone(mixed_summary.summarize([early_end])["fall"]["recovery_rate"])
+
 	def test_paired_difference_uses_valid_intersection(self):
 		a = [episode(1), episode(2, False), episode(3, truncated=True)]
 		b = [episode(3), episode(2, False), episode(1, False)]

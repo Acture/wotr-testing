@@ -17,9 +17,9 @@ namespace WotR.Testing.BattleTests
             WitchX = 47.2f, WitchZ = -65.2f, OpeningDamage = hit, TwoFighters = two,
         };
 
-        private static BattleEnvironment Start(MixedEncounter mix)
+        private static BattleEnvironment Start(MixedEncounter mix, int seed = 62799)
         {
-            var env = BattleEnvironment.Start(mix.Scenario(), 62799, new BattleEnvironmentOptions
+            var env = BattleEnvironment.Start(mix.Scenario(), seed, new BattleEnvironmentOptions
                 { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(3) });
             mix.Prepare(env.Battle);
             return env;
@@ -56,7 +56,9 @@ namespace WotR.Testing.BattleTests
         public void LowFighterDrinksWhileBothWitchesKeepTheirAssignments()
         {
             game.RequireGame();
-            using var env = Start(Opening(74));
+            var setup = Opening(74);
+            setup.Hp = 144;
+            using var env = Start(setup);
             var o = env.Observe();
             var p = new MixedPolicy();
             p.Observe(o, env.Battle, 2, 2, 2, 2);
@@ -65,6 +67,70 @@ namespace WotR.Testing.BattleTests
             Assert.EndsWith("EvilEyeACAbility", p.Choose(o, "witch", "adaptive").Ability);
             Assert.EndsWith("EvilEyeAttackAbility", p.Choose(o, "guard", "adaptive").Ability);
             Assert.StartsWith("item:", p.Choose(o, "fighter", "adaptive").Ability);
+        }
+
+        [Fact]
+        public void AHealthyOpeningAndThenAShockChangeThePlanAgainstTheSameElite()
+        {
+            game.RequireGame();
+            var setup = Opening(0);
+            setup.Hp = 75;
+            using var env = Start(setup, 63501);
+            var p = new MixedPolicy();
+            var o = env.Observe();
+            p.Observe(o, env.Battle, 0, 0, 0, 0);
+            Assert.EndsWith("EvilEyeACAbility", p.Choose(o, "witch", "adaptive").Ability);
+            for (var i = 0; i < 90 && !Kingmaker.Game.Instance.Player.IsInCombat; i++)
+                env.Battle.Run(TimeSpan.FromSeconds(1.0 / 30));
+            Assert.True(Kingmaker.Game.Instance.Player.IsInCombat);
+            // Hurt enough to press the attack, above the emergency cure threshold.
+            MixedEncounter.Hit(env.Battle, "fighter", 50);
+            o = env.Observe();
+            p.Observe(o, env.Battle, 0, 0, 0, 0);
+            Assert.Contains("rush", p.Triggers.Keys);
+            Assert.EndsWith(":Boneshaker", p.Choose(o, "guard", "adaptive").Ability);
+            EvilEyeBenchmark.Prepare(env.Battle);
+            o = env.Observe();
+            p.Observe(o, env.Battle, 0, 0, 0, 0);
+            Assert.EndsWith("EvilEyeAttackAbility", p.Choose(o, "guard", "adaptive").Ability);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ASeededFallHappensOnceAfterCombatBegins(bool two)
+        {
+            game.RequireGame();
+            var setup = Opening(0, two);
+            setup.Hp = 144;
+            setup.FallMinSeconds = 9;
+            setup.FallMaxSeconds = 15;
+            using var env = Start(setup, 63501);
+            var o = env.Observe();
+            var start = o.GameTime.TotalSeconds;
+            var fall = setup.Schedule(o.Seed);
+            env.Battle.Subscribe(fall);
+            Assert.Equal(setup.Schedule(o.Seed).Delay, fall.Delay);
+            Assert.InRange(fall.Delay, 9, 15);
+            var p = new MixedPolicy();
+            for (var i = 0; i < 80 && !fall.Recovered.HasValue; i++)
+            {
+                o = fall.Advance(env, o, start, () => 3, () => 2);
+                p.Observe(o, env.Battle, 0, 0, 0, 0);
+                var actions = o.Commandable.Select(id => p.Choose(o, id, "adaptive")).ToArray();
+                fall.Record(actions);
+                p.Record(o, actions);
+                var result = env.Step(actions);
+                o = result.Observation;
+                fall.AfterStep(o);
+                if (result.Ended) break;
+            }
+            Assert.True(fall.DownAt >= fall.CombatAt + fall.Delay);
+            Assert.Equal(-1, fall.HpAfter);
+            Assert.True(fall.Response >= 0 && fall.CureAct >= fall.Response);
+            Assert.True(fall.Recovered >= fall.CureAct);
+            Assert.Same(o, fall.Advance(env, o, start, () => 0, () => 0));
+            Assert.Equal(3, fall.EyeBefore);
         }
 
         [Theory]
@@ -83,12 +149,15 @@ namespace WotR.Testing.BattleTests
             p.Observe(o, env.Battle, 0, 0, 0, 0);
             Assert.Contains("rush", p.Triggers.Keys);
             var witch = p.Choose(o, "witch", "adaptive");
-            var boost = haste > 0 && damage < 100;
+            var boost = damage < 100;
             Assert.EndsWith(boost ? ":Heroism" : ":Boneshaker", witch.Ability);
             Assert.Equal(boost ? "fighter" : "elite", witch.Target);
             var guard = p.Choose(o, "guard", "adaptive");
-            Assert.EndsWith(damage > 100 ? "CureSeriousWoundsCast" : ":Boneshaker", guard.Ability);
-            Assert.Equal(damage > 100 ? "fighter" : "elite", guard.Target);
+            var heal = damage > 100 || haste > 0;
+            Assert.EndsWith(heal ? "CureSeriousWoundsCast" : ":Boneshaker", guard.Ability);
+            Assert.Equal(heal ? "fighter" : "elite", guard.Target);
+            p.Record(o, new[] { witch, guard });
+            Assert.Equal(boost && heal ? "support" : "damage", p.Opening);
         }
 
         [Fact]

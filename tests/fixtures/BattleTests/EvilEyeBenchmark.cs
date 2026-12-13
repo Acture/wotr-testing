@@ -285,6 +285,8 @@ namespace WotR.Testing.BattleTests
                         catch (RuleSettlementException e) { error = "Opening: " + e; }
                     }
                     var tactics = mix == null ? null : new MixedPolicy();
+                    var fall = mix?.Schedule(seed);
+                    if (fall != null) battle.Subscribe(fall);
                     if (tactics != null) choose = tactics.Choose;
                     if (index == 0) File.WriteAllText(Path.Combine(destination, policy + ".initial.txt"), battle.Observe().ToString());
                     var initial = TeacherBenchmark.Resources(battle);
@@ -312,9 +314,14 @@ namespace WotR.Testing.BattleTests
                             var o = env.Observe();
                             while (Winner(battle) == null && Game.Instance.Player.GameTime.TotalSeconds - start < 360)
                             {
+                                if (fall != null)
+                                {
+                                    o = fall.Advance(env, o, start, () => coverage.Total, () => defense.Total);
+                                    if (Winner(battle) != null) break;
+                                }
                                 tactics?.Observe(o, battle, coverage.ConsecutiveShort, defense.ConsecutiveShort, coverage.Applications, defense.Applications);
                                 var context = tactics == null ? null : new { tactics.Focus, tactics.ShortArmor, tactics.ShortAttack,
-                                    tactics.MissedArmor, tactics.MissedAttack };
+                                    tactics.MissedArmor, tactics.MissedAttack, tactics.NewlyDown, tactics.Rescuing };
                                 var teacher = o.Commandable.Select(id => choose(o, id, teacherPolicy)).ToArray();
                                 BattleAction[] chosen;
                                 if (policy == "bc")
@@ -331,10 +338,12 @@ namespace WotR.Testing.BattleTests
                                     if (teacher.Contains(action)) agreement++;
                                 }
                                 tactics?.Record(o, chosen);
+                                fall?.Record(chosen);
                                 var result = env.Step(chosen);
                                 if (demos != null) rows.Add(JsonSerializer.Serialize(new { schema = 1, policy, seed, step = steps, observation = o, context, action = chosen, decision = result.Decision }, Json));
                                 steps++;
                                 o = result.Observation;
+                                fall?.AfterStep(o);
                                 if (result.Ended) { truncated = result.Truncated; break; }
                             }
                         }
@@ -368,7 +377,7 @@ namespace WotR.Testing.BattleTests
                         eyeSaves = coverage.Saves, eyePassed = coverage.Passed,
                         attackSaves = defense.Saves, attackPassed = defense.Passed,
                         eyeSeconds = covered, eyeCoverage = duration > 0 ? covered / duration : 0, agreement, comparisons,
-                        draw = winner == "draw", tactics, demonstrations = valid ? rows.Count : 0 }, Json));
+                        draw = winner == "draw", tactics, fall, demonstrations = valid ? rows.Count : 0 }, Json));
                     if (valid) foreach (var row in rows) demos.WriteLine(row);
                     if (cleanupFailed) break;
                 }

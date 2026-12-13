@@ -10,6 +10,8 @@ namespace WotR.Testing.BattleTests
     internal sealed class MixedPolicy
     {
         public string Focus { get; private set; }
+        public string NewlyDown { get; private set; }
+        public string Rescuing { get; private set; }
         public int ShortArmor { get; private set; }
         public int ShortAttack { get; private set; }
         public int MissedArmor { get; private set; }
@@ -20,9 +22,18 @@ namespace WotR.Testing.BattleTests
         public int HarmfulDown { get; private set; }
         public int Fatigue { get; private set; }
         public int Revivals { get; private set; }
+        public string Opening { get; private set; }
+        public int DamageAfterHex { get; private set; }
+        public int HexAfterDamage { get; private set; }
+        public int RushDecisions { get; private set; }
+        public int MaintenanceDecisions { get; private set; }
         private readonly HashSet<string> active = new();
+        private readonly HashSet<string> standing = new();
         private readonly Dictionary<string, (bool Armor, int Before)> pending = new();
         private int armorCount, attackCount;
+        private string patientId;
+        private BattleAction firstAid;
+        private string lastOrder;
 
         private static bool Low(BattleUnitObservation u) => u.Conscious && u.HitPoints * 100 <= 35 * u.MaxHitPoints;
         private static bool Fighter(string id) => id is "fighter" or "fighter2";
@@ -31,14 +42,45 @@ namespace WotR.Testing.BattleTests
         private static bool TwoFighters(BattleObservation o) => o.Units.Any(u => u.Id == "fighter2");
         private static bool Hurt(BattleUnitObservation u) => u.HitPoints * 4 <= 3 * u.MaxHitPoints;
 
-        // Two casters can race a small health pool when the only frontliner
-        // is hurt or lacks Haste. Keep pressing a wounded target after a cure.
-        private static bool Rush(BattleObservation o)
+        // A rough damage budget, never a prediction of the next roll. Re-evaluate
+        // even during a race: dead casters and spent slots cannot finish the job.
+        private bool Rush(BattleObservation o)
         {
-            var fighter = o.Unit("fighter");
             var elite = o.Unit("elite");
-            return !TwoFighters(o) && elite.MaxHitPoints <= fighter.MaxHitPoints
-                && (!fighter.Conscious || Hurt(fighter) || !Hasted(fighter) || elite.HitPoints < elite.MaxHitPoints);
+            var budget = o.Units.Where(u => u.Side == "party" && u.Conscious)
+                .SelectMany(u => u.Slots).Sum(s => Math.Max(0, s.Uses) * (s.Blueprint switch
+                {
+                    "Boneshaker" => 12,
+                    "EarPiercingScream" => 8,
+                    _ => 0,
+                }));
+            var pressing = active.Contains("rush");
+            var support = pressing && o.Units.Any(u => Fighter(u.Id) && u.Conscious && (Hasted(u) || Buffed(u)));
+            if (budget == 0 || elite.HitPoints > budget + (support ? 36 : 12)) return false;
+            if (elite.HitPoints <= 12) return true;
+            if (elite.Buffs.Any(b => b.Name is "WitchHexEvilEyeACBuff" or "WitchHexEvilEyeAttackBuff")) return false;
+            return pressing || o.Units.Any(u => Fighter(u.Id) && (!u.Conscious || Hurt(u)))
+                || (Focus is "witch" or "guard" && Low(o.Unit(Focus)));
+        }
+
+        private void AssignRescue(BattleObservation o)
+        {
+            firstAid = null;
+            if (Rescuing != null && !o.Unit(Rescuing).Ready && o.Unit(Rescuing).Commandable
+                && o.Unit(patientId).LifeState == "Unconscious") return;
+            Rescuing = null;
+            // A new casualty warrants replacing one in-flight order. Otherwise
+            // wait for a ready rescuer. A fighter can administer a potion too.
+            firstAid = o.Candidates.Where(c => c.Target != null && Fighter(c.Target)
+                    && o.Unit(c.Target).LifeState == "Unconscious"
+                    && (c.Target == NewlyDown || o.Unit(c.Unit).Ready)
+                    && !c.IsSwitch && c.Kind == BattleActionKind.UseAbility && c.Ability.Contains("Cure"))
+                .OrderByDescending(c => c.Target == NewlyDown)
+                .ThenByDescending(c => o.Unit(c.Unit).Ready)
+                .ThenByDescending(c => c.Unit == "guard")
+                .ThenByDescending(c => Fighter(c.Unit))
+                .ThenByDescending(c => c.Ability.Contains("Serious"))
+                .ThenByDescending(c => c.Ability.Contains("Moderate")).FirstOrDefault();
         }
 
         internal void Observe(BattleObservation o, OfflineBattle battle, int armor, int attack, int acTotal, int attackTotal)
@@ -64,13 +106,20 @@ namespace WotR.Testing.BattleTests
                 else if (active.Add(key)) Triggers[key] = Triggers.TryGetValue(key, out var n) ? n + 1 : 1;
             }
             var down = o.Units.Any(u => Fighter(u.Id) && !u.Conscious);
+            NewlyDown = o.Units.FirstOrDefault(u => standing.Contains(u.Id) && u.LifeState == "Unconscious")?.Id;
+            standing.Clear();
+            foreach (var u in o.Units.Where(u => Fighter(u.Id) && u.Conscious)) standing.Add(u.Id);
+            AssignRescue(o);
             if (!down && active.Contains("down")) Revivals++;
             Track("down", down);
             Track("low", o.Units.Any(u => Fighter(u.Id) && Low(u)));
             Track("short", armor >= 2 || attack >= 2);
             Track("miss", MissedArmor >= 2 || MissedAttack >= 2);
             Track("focus", Focus is "witch" or "guard");
-            Track("rush", Rush(o));
+            var rush = Rush(o);
+            Track("rush", rush);
+            if (rush) RushDecisions++;
+            else MaintenanceDecisions++;
             Track("pressure", o.Units.Any(u => Fighter(u.Id) && Hurt(u)));
         }
 
@@ -80,8 +129,11 @@ namespace WotR.Testing.BattleTests
             var two = TwoFighters(o);
             var free = two ? EvilEyeBenchmark.Choose(o, id, "eye") : DualWitchEncounter.Choose(o, id, "full");
             if (policy == "free") return free;
-            // Heroism is worth a cast when a revived fighter still has extra attacks.
-            if (policy == "adaptive" && Rush(o)) policy = Hasted(o.Unit("fighter")) ? "hero" : "burst";
+            // Keep Heroism in a damage race. A low fighter who still has
+            // extra attacks is worth an additional healing action.
+            if (policy == "adaptive" && active.Contains("rush"))
+                policy = o.Units.Any(u => Fighter(u.Id) && Hasted(u) && Low(u)) ? "sustain" : "hero";
+            if (policy == "adaptive" && firstAid?.Unit == id) return firstAid;
             if (!me.Ready) return policy == "adaptive" ? free : BattleAction.Wait(id);
             var mine = o.Candidates.Where(c => c.Unit == id && !c.IsSwitch && !c.AnyPoint).ToArray();
             var basic = mine.FirstOrDefault(c => c.Kind == BattleActionKind.Attack && c.Target == "elite" && c.Variant == null)
@@ -97,14 +149,22 @@ namespace WotR.Testing.BattleTests
             var rescue = !patient.Conscious && patient.LifeState != "Dead";
             if (Fighter(id))
             {
-                if (rescue && Cure(patient.Id) is BattleAction aid) return aid;
+                if (!adapt && rescue && Cure(patient.Id) is BattleAction aid) return aid;
                 if (Low(me) && (Spell("PotionOfCureSeriousWounds", null) ?? Spell("PotionOfCureModerateWounds", null)) is BattleAction potion)
                     return potion;
                 return adapt ? free : basic;
             }
 
             var healer = two || id == "guard" || !o.Unit("guard").Conscious;
-            if (rescue && healer && Cure(patient.Id) is BattleAction save) return save;
+            if (adapt && rescue)
+            {
+                // Another unit is handling the cure. Cover the exposed party.
+                if (Focus == id && me.TemporaryHitPoints == 0 && Spell("FalseLifeGreater", null) is BattleAction ward)
+                    return ward;
+                if (!o.Unit("elite").Buffs.Any(b => b.Name == "WitchHexEvilEyeAttackBuff")
+                    && Spell("EvilEyeAttackAbility") is BattleAction cover) return cover;
+            }
+            if (!adapt && rescue && healer && Cure(patient.Id) is BattleAction save) return save;
             // Reserve the refresh and the short wait just before it. The guard
             // can interrupt for a rescue, but a conscious fighter has potions.
             if (adapt && fighters.Any(u => u.Conscious)
@@ -135,9 +195,31 @@ namespace WotR.Testing.BattleTests
 
         internal void Record(BattleObservation o, BattleAction[] chosen)
         {
+            // Count decisions from the actual controller, including the clone.
+            // The teacher's hypothetical rush state alone cannot describe them.
+            var order = chosen.Any(a => a.Ability?.Contains("EvilEye") == true) ? "hex"
+                : chosen.Any(a => a.Ability?.EndsWith(":Boneshaker") == true
+                    || a.Ability?.EndsWith(":EarPiercingScream") == true) ? "damage" : "other";
+            if (o.Step == 0)
+                Opening = order == "other" && chosen.Any(a => a.Ability?.EndsWith(":Heroism") == true
+                    || a.Ability?.Contains("Cure") == true) ? "support" : order;
+            if (order == "damage" && lastOrder == "hex") DamageAfterHex++;
+            if (order == "hex" && lastOrder == "damage") HexAfterDamage++;
+            if (order != "other") lastOrder = order;
+            foreach (var action in chosen.Where(c => c.Kind == BattleActionKind.Attack && o.Unit(c.Target).Side == "party"))
+            {
+                HarmfulAlly++;
+                if (!o.Unit(action.Target).Conscious) HarmfulDown++;
+            }
             foreach (var action in chosen.Where(c => c.Kind == BattleActionKind.UseAbility))
             {
                 var slot = o.Unit(action.Unit).Slots.Single(s => s.Id == action.Ability);
+                if (action.Target != null && Fighter(action.Target) && !o.Unit(action.Target).Conscious
+                    && action.Ability.Contains("Cure"))
+                {
+                    Rescuing = action.Unit;
+                    patientId = action.Target;
+                }
                 if (action.Target == "elite" && slot.Blueprint.EndsWith("EvilEyeACAbility", StringComparison.Ordinal))
                     pending[action.Unit] = (true, armorCount);
                 if (action.Target == "elite" && slot.Blueprint.EndsWith("EvilEyeAttackAbility", StringComparison.Ordinal))

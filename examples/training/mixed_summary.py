@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from math import sqrt
+from statistics import mean, median
 
 from teacher_summary import wilson
 
@@ -68,6 +69,49 @@ def paired(left, right):
 	)
 
 
+def fall_summary(rows):
+	"""Use the scheduled patient's first observed recovery, even if someone else is down."""
+	events = [r for r in rows if r.get("fall") and r["fall"]["downAt"] is not None]
+	falls = [r["fall"] for r in events]
+
+	def latency(key):
+		values = [f[key] for f in falls if f[key] is not None]
+		return dict(
+			n=len(values),
+			mean=mean(values) if values else None,
+			median=median(values) if values else None,
+			max=max(values, default=None),
+		)
+
+	before = sum(f["downAt"] for f in falls)
+	after = sum(r["gameSeconds"] - r["fall"]["downAt"] for r in events)
+	coverage = {}
+	for field in ("eye", "attack"):
+		pre = sum(f[field + "Before"] for f in falls)
+		post = sum(r[field + "Seconds"] for r in events) - pre
+		coverage[field] = dict(
+			before=pre / before if before else None,
+			after=post / after if after else None,
+		)
+	recovered = latency("recovered")
+	return dict(
+		observed=wins(events),
+		missing=len(rows) - len(events),
+		response=latency("response"),
+		immediate=sum(f["response"] == 0 for f in falls),
+		cure_act=latency("cureAct"),
+		recovered=recovered,
+		recovery_rate=recovered["n"] / len(falls) if falls else None,
+		recovery_wilson95=wilson(recovered["n"], len(falls)),
+		resumed=latency("resumed"),
+		wards=sum(f["wards"] for f in falls),
+		attack_cover=sum(f["attackCover"] for f in falls),
+		before_seconds=before,
+		after_seconds=after,
+		coverage=coverage,
+	)
+
+
 def summarize(rows):
 	valid = [r for r in rows if decisive(r)]
 
@@ -76,6 +120,19 @@ def summarize(rows):
 		return sum(r[key] for r in valid) if all(key in r for r in valid) else None
 
 	result = wins(valid)
+	if any(r.get("fall") for r in rows):
+		result["fall"] = fall_summary(valid)
+	# Opening orders and executed actions refer to the evaluated policy.
+	# The rush trigger below is always the teacher's assessment of that state.
+	result["opening"] = {
+		key: wins([r for r in valid if r["tactics"].get("opening") == key])
+		for key in ("hex", "damage", "support", "other")
+	}
+	result["damage_casts"] = sum(
+		r["acted"].get("UnitUseAbility:" + name, 0)
+		for r in valid
+		for name in ("Boneshaker", "EarPiercingScream")
+	)
 	result.update(
 		attempts=len(rows),
 		errors=sum(bool(r["error"]) for r in rows),

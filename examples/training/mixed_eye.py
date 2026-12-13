@@ -132,6 +132,15 @@ def plan(config, stage):
 			raise ValueError("Bad challenger or weight")
 		if not f["name"].isascii() or not f["name"].isalnum():
 			raise ValueError("Use alphanumeric family names")
+		if "fallMinSeconds" in f or "fallMaxSeconds" in f:
+			low, high = f.get("fallMinSeconds"), f.get("fallMaxSeconds")
+			if (
+				type(low) is not int
+				or type(high) is not int
+				or not 0 < low <= high < 360
+				or f["openingDamage"]
+			):
+				raise ValueError("Invalid mid-fight interval or conflicting opening")
 		if stage == "screen":
 			start, n, policies = cal["screen"], cal["episodes"], ("adaptive", *CHALLENGERS)
 		elif stage == "synthesis":
@@ -156,8 +165,10 @@ def plan(config, stage):
 						demo=stage == "synthesis",
 					)
 				)
+	if stage == "screen":
+		jobs.sort(key=lambda job: (job["policy"] != "adaptive", job["seed"]))
 	if stage == "evaluation":
-		# Share the inference service between shards and interleave the four families.
+		# Share the inference service between shards and interleave families.
 		jobs.sort(
 			key=lambda job: ((job["seed"] - test["seed"]) % test["episodes"], job["policy"] != "bc")
 		)

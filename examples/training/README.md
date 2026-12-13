@@ -137,10 +137,10 @@ mods, starts the player, or uploads data. Keep reports and demonstrations local.
 
 ## Mixed Evil Eye training
 
-Use [mixed_eye.py](mixed_eye.py) for one supervised policy across four
+Use [mixed_eye.py](mixed_eye.py) for one supervised policy across nine
 real-time Core encounters. The [configuration](mixed_eye.json) sets the family
 weights, episode counts, seeds, enemy base stats, Haste durations in rounds,
-witch positions, opening damage and selected no-hex opponents. The historical
+witch positions, opening damage, knockout delays and selected no-hex opponents. The historical
 single-encounter runs below have separate rosters and resource settings.
 
 Run at the repository root on Windows with the [offline inputs](../../docs/offline.md#inputs),
@@ -179,33 +179,59 @@ the game's Spell Resistance 19 feature. Racial modifiers can vary by seed.
 
 | Family | Party and opening | Share of demonstrations |
 | --- | --- | ---: |
-| `split` | One hasted fighter, one witch reducing AC and one reducing attacks | 25% |
-| `twins` | Two hasted fighters and one witch prioritizing the AC penalty | 25% |
-| `rescue` | Split roles, fighter knocked unconscious at combat entry | 25% |
-| `ambush` | Split roles, unhasted fighter at low health and the AC witch near the elite | 25% |
+| `split` | One hasted fighter, one witch reducing AC and one reducing attacks | 10% |
+| `twins` | Two hasted fighters and one witch prioritizing the AC penalty | 10% |
+| `rescue` | Split roles, fighter knocked unconscious at combat entry | 10% |
+| `ambush` | Split roles, unhasted fighter at low health and the AC witch near the elite | 10% |
+| `fallSplit` | Same as split, with a mid-fight knockout | 15% |
+| `fallTwins` | Same as twins, with a mid-fight knockout | 15% |
+| `lowFresh` | Split with elite base HP reduced from 144 to 75 | 10% |
+| `highHit` | Split with 74 damage at entry | 10% |
+| `lowHit` | Split with both changes | 10% |
 
-For the two emergency openings the fixture waits for the game to enter combat,
+For openings with damage the fixture waits for the game to enter combat,
 then calls `RuleDealDamage` once from the elite to the fighter for 101 or 74
 points of bludgeoning damage. It runs a frame for the life controller before
 the first decision. The fixed hit is a scenario event. The game determines HP,
 consciousness, command availability, healing, and getting up.
 
+For a mid-fight knockout the fixture draws a whole-second delay between
+`fallMinSeconds` and `fallMaxSeconds` inclusive, and a preferred fighter,
+using a separate random stream seeded from the episode. The default range
+is 9 to 15 seconds. The fixture starts the timer at
+the first decision observing combat. At the first decision at or after the
+deadline with a conscious fighter in combat, it uses the same rule for that
+fighter's current HP plus one. A conscious teammate takes the hit if the
+preferred fighter is already down. The fixture checks for unconsciousness
+after a frame and takes a fresh observation before requesting orders.
+The schedule stays outside the observation. Different orders can change the
+exact decision time. Battles ending before the event still count toward
+overall win rates and appear separately in the event summary.
+
 ### Decisions and measurements
 
 `free` reuses the old `full` or `eye` script. `basic` requests ordinary attacks.
-`adaptive` decides from the current party, HP, buffs, elite target and
-available commands. With one fighter against an elite whose maximum HP
-does not exceed the fighter's, it prioritizes direct spells while the
-fighter is unconscious, at or below 75% HP, lacks Haste, or the elite is
-wounded. A fighter who still has Haste can benefit from Heroism after
-revival. This gives the `hero` priorities with Haste and `burst` without it.
-The test runs again at each decision. In the emergency openings, the
-teacher and the corresponding no-Eye script can make identical decisions.
+`adaptive` estimates remaining damage from the conscious party's spell
+uses, allowing 12 per Boneshaker and 8 per Ear-Piercing Scream, plus 12
+for follow-up attacks. During a rush a conscious fighter with Heroism or
+Haste raises the follow-up allowance to 36. These are decision heuristics.
+The game rolls damage.
+Direct spells take priority only with burst spells left and the elite's
+current HP within that budget. At 12 HP or less the teacher goes for the
+finish. Otherwise it requires both hexes to be absent and a fighter down
+or at most 75% healthy, a targeted witch at most 35% healthy, or a rush
+already under way. The teacher rechecks these conditions at every decision.
+While pressing the attack it retains Heroism and uses `hero` priorities.
+If a conscious fighter still has Haste and at most 35% HP it uses
+`sustain` priorities to keep those extra attacks.
 
 Otherwise the AC witch and attack witch each reserve their refresh and
 the wait immediately before it. Fighters drink potions at or below 35% HP.
-The attack witch prioritizes reviving a fallen fighter. The AC witch can
-rescue if she is the only witch standing. Between refreshes a targeted
+For a newly unconscious fighter the teacher can replace a running order
+with a cure. It prefers a ready rescuer, then the attack witch, another
+fighter with a potion, then the AC witch. While that rescue is under way
+another witch can ward herself or take over the attack penalty. After
+recovery the normal assignments apply again. Between refreshes a targeted
 witch can use Greater False Life, the healer can cure a low-HP fighter,
 and the AC witch can cast Heroism early. With two fighters the lone witch
 also casts the attack penalty if it is missing and the AC penalty has more
@@ -221,9 +247,13 @@ preparations, movement and timings may do better.
 All arms retain ability slots, use the same three-second decision interval
 and omit path queries to units. The clone scores the available discrete
 commands with the same switches and arbitrary ground points excluded as below.
-It observes Haste, the elite's current command target and recent hex counts.
-The driver collects the first 100 clean decisive demonstrations per family
-from 120 attempts, keeping wins and losses. It assembles one `mixed.jsonl`
+It observes Haste, the elite's current command target, recent hex counts,
+changes in consciousness, rescue orders and remaining burst spell uses.
+The new mixed model omits enemy maximum HP and HP fractions. It receives
+neither the teacher's rush decision nor the encounter name or seed as features.
+The driver takes the first clean decisive fights in seed order, keeping
+wins and losses. Each family has 15 reserve attempts above its quota of
+80 or 120 demonstrations. The driver assembles one `mixed.jsonl`
 and records selected seeds and a checksum in `dataset.json`. The seed modulo
 five split holds out entire fights for imitation accuracy. The trainer samples
 cures at twice their usual weight and uses a score margin against harmful
@@ -242,6 +272,20 @@ For each hex, `results.json` reports executed casts per decisive fight,
 successful Will saves per roll and one-round applications per application.
 The latter uses the initial buff duration (up to 6.01 seconds). A missing
 denominator yields `null`. A successful save still applies the hex for one round.
+
+`opening` groups first orders by either hex, direct damage, support
+(Heroism or healing) or other, in that order of precedence.
+A direct damage order here means Boneshaker or
+Ear-Piercing Scream. The rush trigger always describes the teacher's
+assessment of a visited state. For mid-fight events, `fall` gives the time
+from confirmed unconsciousness to the first cure order for that fighter,
+the first cure command acting on that target, the first decision observing
+recovery, and the first subsequent Evil Eye cast. Each delay has its own
+sample count. A zero order delay means a response at the same decision.
+Coverage splits cumulative time with the hex active at the knockout,
+including the portions of effects spanning it. The denominator is total
+game time in the corresponding window across clean decisive fights with
+a confirmed knockout.
 
 Each episode records resource deltas, acted commands, trigger onsets and
 response choices. Response win rates condition on a choice and do not measure

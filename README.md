@@ -87,7 +87,7 @@ training programs in another process over a protocol of JSON lines
 See [battles](docs/offline.md#battles) and the
 [battle environment](docs/offline.md#battle-environment).
 The [mixed Evil Eye example](examples/training/README.md#mixed-evil-eye-training)
-collects demonstrations from four encounters, trains one policy on CPU and
+collects demonstrations from nine encounters, trains one policy on CPU and
 compares its decisions in new battles with scripts on the same seeds.
 
 ## Building

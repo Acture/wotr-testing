@@ -21,7 +21,7 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
-ENTITY_FEATURES = 36
+ENTITY_FEATURES = 40
 CANDIDATE_FEATURES = 28
 HARMFUL_ALLY = 25
 
@@ -47,13 +47,28 @@ def options(obs: dict, unit: str) -> list[int]:
 	]
 
 
-def encode(obs: dict, unit: str, vocabulary: dict[str, int], context: dict | None = None) -> tuple:
+def encode(
+	obs: dict,
+	unit: str,
+	vocabulary: dict[str, int],
+	context: dict | None = None,
+	*,
+	inputs: int = ENTITY_FEATURES,
+) -> tuple:
 	context = context or {}
 	units = obs["units"]
 	ids = {u["id"]: i for i, u in enumerate(units)}
 	me = units[ids[unit]]
 	entities = []
 	for u in units:
+		# Keep the historical inputs for old checkpoints. In new mixed fights the
+		# elite exposes current HP only, including in the low-health indicator.
+		hide_max = inputs >= 40 and "newlyDown" in context and u["side"] != me["side"]
+		burst = {
+			s["blueprint"]: max(0, s["uses"])
+			for s in u["slots"]
+			if s["blueprint"] in ("Boneshaker", "EarPiercingScream")
+		}
 		eye = [b for b in u["buffs"] if b["name"] == "WitchHexEvilEyeACBuff"]
 		attack = [b for b in u["buffs"] if b["name"] == "WitchHexEvilEyeAttackBuff"]
 		weapon = u["controls"]["weaponSets"][u["controls"]["weaponSet"]].get("primary") or ""
@@ -62,8 +77,8 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int], context: dict | Non
 				float(u["id"] == unit),
 				float(u["side"] == me["side"]),
 				u["hitPoints"] / 100,
-				u["maxHitPoints"] / 100,
-				u["hitPoints"] / max(1, u["maxHitPoints"]),
+				0 if hide_max else u["maxHitPoints"] / 100,
+				0 if hide_max else u["hitPoints"] / max(1, u["maxHitPoints"]),
 				float(u["conscious"]),
 				float(u["ready"]),
 				float(u["canAct"]),
@@ -86,7 +101,9 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int], context: dict | Non
 				min(10, max((duration(b["remaining"]) / 6 for b in attack), default=0)),
 				float(u["id"] in ("fighter", "fighter2")),
 				float(u["id"] == "fighter2"),
-				float(u["hitPoints"] <= 0.35 * u["maxHitPoints"] and u["conscious"]),
+				float(
+					not hide_max and u["hitPoints"] <= 0.35 * u["maxHitPoints"] and u["conscious"]
+				),
 				float(u.get("temporaryHitPoints", 0) > 0),
 				float(any(b["name"] == "HeroismBuff" for b in u["buffs"])),
 				float(context.get("focus") == u["id"]),
@@ -95,6 +112,10 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int], context: dict | Non
 				float(context.get("missedArmor", 0) >= 2),
 				float(context.get("missedAttack", 0) >= 2),
 				float(any(b["name"] == "HasteBuff" for b in u["buffs"])),
+				float(context.get("newlyDown") == u["id"]),
+				burst.get("Boneshaker", 0) / 3,
+				burst.get("EarPiercingScream", 0) / 3,
+				float(context.get("rescuing") == u["id"]),
 			]
 		)
 	indices = options(obs, unit)
@@ -155,6 +176,7 @@ class Policy(nn.Module):
 			20: 21,
 			25: 22,
 			35: CANDIDATE_FEATURES,
+			36: CANDIDATE_FEATURES,
 			ENTITY_FEATURES: CANDIDATE_FEATURES,
 		}[inputs]
 		layer = nn.TransformerEncoderLayer(
@@ -333,7 +355,10 @@ def serve(args: argparse.Namespace) -> None:
 				message = json.loads(line)
 				obs = message.get("observation", message)
 				rows = [
-					encode(obs, unit, vocab, message.get("context")) for unit in obs["commandable"]
+					encode(
+						obs, unit, vocab, message.get("context"), inputs=model.entity.in_features
+					)
+					for unit in obs["commandable"]
 				]
 				with torch.no_grad():
 					pred = model(collate(rows, "cpu")).argmax(1).tolist() if rows else []

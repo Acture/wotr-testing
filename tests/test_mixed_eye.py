@@ -91,22 +91,31 @@ class MixedTests(unittest.TestCase):
 			[(j["family"], j["seed"], j["episodes"]) for j in jobs],
 			[(j["family"], j["seed"], j["episodes"]) for j in demos],
 		)
-		self.assertTrue(all(j["miningGap"] == self.config["training"]["miningGap"] for j in jobs))
+		totals = {
+			f["name"]: sum(j["episodes"] for j in jobs if j["family"] == f)
+			for f in self.config["families"]
+		}
+		for name in ("fallSplit", "fallTwins"):
+			self.assertGreater(
+				totals[name], max(n for k, n in totals.items() if not k.startswith("fall"))
+			)
 		self.assertTrue(pool(jobs).isdisjoint(pool(mixed_eye.plan(self.config, "evaluation"))))
 
 	def test_dagger_preserves_teacher_labels_and_excludes_holdout_seeds(self):
 		job = mixed_eye.aggregation_jobs(self.config)[0]
-		rows = [episode(s, demonstrations=1) for s in (1, 5)]
+		rows = [episode(s, steps=2, demonstrations=2) for s in (1, 5)]
 		annotation = dict(
-			step=3,
 			policy="adaptive",
 			observation=dict(
 				scenario=job["family"]["name"],
 				units=[dict(id=u, commandable=True) for u in ("witch", "guard", "fighter")],
 			),
-			allyGaps=[-0.25, job["miningGap"] + 1, None],
 			action=[dict(unit=u, kind="UseAbility") for u in ("witch", "guard", "fighter")],
-			executed=[dict(unit=u, kind="Wait") for u in ("witch", "guard", "fighter")],
+			executed=[
+				dict(unit="witch", kind="Wait"),
+				dict(unit="guard", kind="UseAbility"),
+				dict(unit="fighter", kind="UseAbility"),
+			],
 		)
 		with (
 			tempfile.TemporaryDirectory() as temp,
@@ -116,20 +125,33 @@ class MixedTests(unittest.TestCase):
 			out = directory / job["key"]
 			out.mkdir(parents=True)
 			labels = out / "bc.demonstrations.jsonl"
-			labels.write_text("".join(json.dumps(dict(annotation, seed=s)) + "\n" for s in (1, 5)))
+			labels.write_text(
+				"".join(
+					json.dumps(dict(annotation, seed=s, step=i)) + "\n"
+					for s in (1, 5)
+					for i in range(2)
+				)
+			)
 			data = mixed_eye.aggregate(directory, [job], "checkpoint")
-			saved = json.loads(data.read_text())
-			self.assertEqual(saved["seed"], 1)
-			self.assertEqual(saved["action"], [dict(unit="witch", kind="UseAbility")])
-			self.assertEqual(saved["executed"], [dict(unit="witch", kind="Wait")])
-			self.assertEqual(saved["allyGaps"], [-0.25])
+			saved = [json.loads(line) for line in data.read_text().splitlines()]
+			self.assertEqual(saved, [dict(annotation, seed=1, step=i) for i in range(2)])
 			manifest = json.loads(data.with_suffix(".json").read_text())
 			self.assertEqual(manifest["sha256"], mixed_eye.digest(data))
-			self.assertEqual(manifest["counts"]["corrections"], 1)
-			self.assertEqual(manifest["counts"]["harmful_at_or_above_safe"], 1)
+			self.assertEqual(manifest["counts"]["commands"], 6)
+			self.assertEqual(manifest["counts"]["corrections"], 2)
+
+	def test_dagger_rejects_partial_annotations(self):
+		job = mixed_eye.aggregation_jobs(self.config)[0]
+		rows = [episode(1, steps=2, demonstrations=1)]
+		with (
+			tempfile.TemporaryDirectory() as temp,
+			patch.object(mixed_eye, "read_runs", return_value=[(job, rows)]),
+			self.assertRaisesRegex(ValueError, "every clean decision"),
+		):
+			mixed_eye.aggregate(Path(temp) / "rollout", [job], "checkpoint")
 
 	@unittest.skipUnless(importlib.util.find_spec("torch"), "CPU PyTorch is optional")
-	def test_ally_gap_and_loss_include_wait_and_ignore_padding(self):
+	def test_ally_loss_includes_wait_and_inference_can_still_choose_harm(self):
 		clone = importlib.import_module("clone_teacher")
 		torch = clone.torch
 		wait = clone.KINDS.index("Wait")
@@ -138,8 +160,6 @@ class MixedTests(unittest.TestCase):
 		features[0, 2, clone.HARMFUL_ALLY] = 1
 		labels = torch.tensor([1, 0])
 		logits = torch.tensor([[0.0, 3, 3.25], [4, 0, 0]], requires_grad=True)
-		rows = [(None, features[0].tolist()), (None, features[1, :1].tolist())]
-		self.assertEqual(clone.score_gaps(logits, rows), [-0.25, None])
 		self.assertEqual(logits.argmax(1).tolist(), [2, 0])
 		loss = clone.ally_ranking_loss(logits, features, labels, 5)
 		self.assertEqual(loss.item(), 8.25 / 2)

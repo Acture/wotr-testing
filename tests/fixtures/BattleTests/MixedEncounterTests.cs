@@ -186,6 +186,79 @@ namespace WotR.Testing.BattleTests
         };
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SummonedFrogsLeaveWithTheirBuffOrWithTheBattle(bool resetImmediately)
+        {
+            game.RequireGame();
+            // Replay the original 70107 opening and orders, including the order issued
+            // two decisions before the spawn. No model or saved observations required.
+            var setup = CrowdedMelee();
+            setup.Name = "fallTwins";
+            var layout = DualWitchEncounter.Scenario(setup.Armor, setup.Hp, setup.Strength, setup);
+            using var env = BattleEnvironment.Start(layout, 70107, new BattleEnvironmentOptions
+                { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(3) });
+            setup.Prepare(env.Battle);
+            var o = env.Observe();
+            var start = o.GameTime.TotalSeconds;
+            var fall = setup.Schedule(o.Seed);
+            env.Battle.Subscribe(fall);
+            for (var i = 0; i < 60; i++)
+            {
+                o = fall.Advance(env, o, start, () => 0, () => 0);
+                var actions = o.Commandable.Select(id => SummonReplayOrder(o, id, i)).ToArray();
+                o = env.Step(actions).Observation;
+            }
+            var frogs = Kingmaker.Game.Instance.State.Units.All.Where(u => u.Blueprint.name == "GiantFrogSummoned").ToArray();
+            Assert.Equal(2, frogs.Length);
+            Assert.All(frogs, u =>
+            {
+                Assert.NotNull(u.Get<UnitPartSummonedMonster>());
+                Assert.True(u.View && u.View.AgentASP);
+                Assert.Equal(0.9f, u.View.Corpulence, 4);
+            });
+            var prefab = frogs[0].Blueprint.Prefab.AssetId;
+            Assert.True(Kingmaker.Blueprints.ResourcesLibrary.HasLoadedResource(prefab));
+            if (!resetImmediately)
+            {
+                for (var i = 0; i < 75 && frogs.Any(u => !u.IsDisposed); i++)
+                    env.Battle.Run(TimeSpan.FromSeconds(1));
+                Assert.All(frogs, u => Assert.True(u.IsDisposed));
+                Assert.Contains(Boundaries.Snapshot(), b => b.Id == "summon-prefabs" && b.Hits > 0);
+            }
+            env.Reset(70108);
+            Assert.All(frogs, u => Assert.True(u.IsDisposed));
+            Assert.False(Kingmaker.Blueprints.ResourcesLibrary.HasLoadedResource(prefab));
+            Assert.True(env.Battle.LastCleanup.Clean);
+        }
+
+        private static BattleAction SummonReplayOrder(BattleObservation o, string id, int step)
+        {
+            BattleAction Cast(string name, string target = null) => o.Candidates.Single(c => c.Unit == id
+                && c.Kind == BattleActionKind.UseAbility && c.Ability.EndsWith(name, StringComparison.Ordinal)
+                && c.Target == target && !c.AnyPoint && c.Point == null);
+            return (id, step) switch
+            {
+                ("fighter", 0 or 1 or 6 or 10) => BattleAction.Attack(id, "elite"),
+                ("fighter", 11) => Cast("item:0:PotionOfCureSeriousWounds>CureSeriousWoundsCast", "fighter2"),
+                ("fighter2", 1 or 2 or 8 or 14 or 15 or 18 or 24 or 25 or 28 or 34 or 35 or 38 or 41 or 44 or 47 or 50 or 53 or 56 or 59)
+                    => BattleAction.Attack(id, "elite"),
+                ("fighter2", 13) => Cast("item:0:PotionOfCureSeriousWounds"),
+                ("fighter2", 21) => Cast("item:1:PotionOfCureSeriousWounds"),
+                ("fighter2", 31) => Cast("item:2:PotionOfCureModerateWounds"),
+                ("witch", 0 or 1 or 2 or 26 or 52 or 54) => Cast("EvilEyeACAbility", "elite"),
+                ("witch", 16 or 23 or 33 or 40 or 46) => Cast("EvilEyeAttackAbility", "elite"),
+                ("witch", 3 or 5) => Cast(":Heroism", step == 3 ? "fighter" : "fighter2"),
+                ("witch", 9 or 12) => Cast(":FalseLifeGreater"),
+                ("witch", 11 or 19) => Cast(":CureSeriousWoundsCast", "fighter2"),
+                ("witch", 29) => Cast(":CureModerateWoundsCast", "fighter2"),
+                ("witch", 36 or 42 or 48) => Cast(":CureLightWoundsCast", "fighter2"),
+                ("witch", 57) => Cast(":SummonNaturesAllyAasimard3", "fighter2"),
+                _ => BattleAction.Wait(id),
+            };
+        }
+
+        [Theory]
         [InlineData(false, 47.2f, -65.2f)]
         [InlineData(false, 51f, -67f)]
         [InlineData(true, 44f, -68f)]

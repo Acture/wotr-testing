@@ -285,21 +285,21 @@ rounds (0 to 2, default configuration 1). The first learner trains on the
 demonstrations unless you supply an existing checkpoint with
 `--rollout-model path/to/policy.pt`. The initial learner fits the demonstrations
 with cross-entropy. Each round replays all nine families on their original
-synthesis seeds. The learner acts. For each actor, `allyGaps` records the
-best safe score minus the best harmful ally score, or null when there is
-no comparison. The teacher labels commands within `training.miningGap`
-of a harmful choice, including harmful choices that scored highest.
-Only clean, decisive training fights contribute extra labels. The driver
-writes them to `dagger-N.jsonl` with teacher orders in `action` and learner
-orders in `executed`. The JSON manifest records the checkpoint and dataset
-hashes, corrections and counts of ties and harmful leads.
+synthesis seeds, including reserves. This gives each mid-fight knockout
+family 135 attempts and each other family 95. The learner acts and the
+teacher labels every commandable actor at every decision the learner
+reaches. Only clean, decisive training fights contribute extra labels.
+The driver writes them to `dagger-N.jsonl` with teacher orders in
+`action` and learner orders in `executed`. The JSON manifest records the
+checkpoint and dataset hashes, counts of commands and disagreements.
+Regenerate older partial annotations when switching to this format.
 
 The final model trains from scratch on the combined data. Cures retain
 twice their usual sampling weight. A pairwise loss asks the highest
 harmful ally score to fall at least `training.allyMargin` below both
-waiting and the teacher action. Both thresholds default to five score
-units so mining covers the desired separation. The comparison with
-waiting also applies when the teacher chose a different safe action.
+waiting and the teacher action. The margin defaults to five score
+units. The comparison with waiting also applies when the teacher chose
+a different safe action.
 Inference takes the raw argmax. Harmful candidates stay selectable.
 Retrain mixed checkpoints with 51 or 57 entity features after regenerating
 the demonstrations. Their rescue observations have changed.

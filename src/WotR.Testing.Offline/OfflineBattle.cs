@@ -599,19 +599,26 @@ namespace WotR.Testing.Offline
                 Step("remove " + companion.Id + " from the party", () => Game.Instance.Player.RemoveCompanion(companion.Unit, stayInGame: true));
             companions.Clear();
             Step("end the battle's area effects", () => BattleAreaEffects.EndAll());
-            for (var i = units.Count - 1; i >= 0; i--)
+            foreach (var summon in BattleSummons.Spawned.AsEnumerable().Reverse())
             {
-                var unit = units[i].Unit;
+                Step("dequeue " + summon.UniqueId, () => Game.Instance.EntityCreator.RemoveEntity(summon));
+                if (!summon.IsDisposed) DestroyUnit(summon.UniqueId, summon);
+            }
+            Step("release summon prefabs", BattleSummons.Release);
+            for (var i = units.Count - 1; i >= 0; i--) DestroyUnit(units[i].Id, units[i].Unit);
+
+            void DestroyUnit(string id, UnitEntityData unit)
+            {
                 var view = unit.View as Kingmaker.View.UnitEntityView;
                 // The steps EntityDestructionController takes for entities the game removes; like the game, cleanup does
                 // not interrupt unfinished commands first. Dispose leaves combat with the view still attached, then
                 // detaches the view and destroys its object, which destroys the stand-in.
-                Step("destroy " + units[i].Id, unit.Destroy);
-                Step("dispose " + units[i].Id, unit.Dispose);
-                Step("release the view stand-in of " + units[i].Id, () => OfflineUnitView.Release(unit, view));
-                Step("remove " + units[i].Id + " from its scene state", () => unit.HoldingState?.RemoveEntityData(unit));
-                Step("remove " + units[i].Id + " from the awake units", () => Game.Instance.State.AwakeUnits.Remove(unit));
-                Step("report the destruction of " + units[i].Id,
+                Step("destroy " + id, unit.Destroy);
+                Step("dispose " + id, unit.Dispose);
+                Step("release the view stand-in of " + id, () => OfflineUnitView.Release(unit, view));
+                Step("remove " + id + " from its scene state", () => unit.HoldingState?.RemoveEntityData(unit));
+                Step("remove " + id + " from the awake units", () => Game.Instance.State.AwakeUnits.Remove(unit));
+                Step("report the destruction of " + id,
                     () => EventBus.RaiseEvent((Kingmaker.PubSubSystem.IEntityDestructionHandler h) => h.HandleEntityDestruction(unit)));
             }
             BattleControl.Clear();

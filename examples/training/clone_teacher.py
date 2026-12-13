@@ -281,17 +281,6 @@ def ally_ranking_loss(logits, features, labels, margin):
 	return violations.amax(1).mean()
 
 
-def score_gaps(logits, rows):
-	"""Best safe minus best harmful score for annotation only. No change to action indices."""
-	result = []
-	for scores, row in zip(logits.tolist(), rows, strict=True):
-		safe, harmful = [], []
-		for score, features in zip(scores, row[1], strict=False):
-			(harmful if features[HARMFUL_ALLY] else safe).append(score)
-		result.append(max(safe) - max(harmful) if safe and harmful else None)
-	return result
-
-
 def train(args: argparse.Namespace) -> None:
 	random.seed(args.seed)
 	np.random.seed(args.seed)
@@ -424,12 +413,7 @@ def serve(args: argparse.Namespace) -> None:
 					logits = model(collate(rows, "cpu")) if rows else torch.empty((0, 0))
 					pred = logits.argmax(1).tolist() if rows else []
 				choices = [row[-1][j] for row, j in zip(rows, pred, strict=True)]
-				reply = (
-					{"indices": choices, "allyGaps": score_gaps(logits, rows)}
-					if message.get("annotate")
-					else choices
-				)
-				self.wfile.write((json.dumps(reply) + "\n").encode("utf-8"))
+				self.wfile.write((json.dumps(choices) + "\n").encode("utf-8"))
 				self.wfile.flush()
 
 	with socketserver.ThreadingTCPServer(("127.0.0.1", args.port), Handler) as server:

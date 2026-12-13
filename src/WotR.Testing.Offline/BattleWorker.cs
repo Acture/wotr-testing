@@ -146,6 +146,13 @@ namespace WotR.Testing.Offline
         }
 
         private static readonly Dictionary<string, object> UnitViews = new();
+        private static readonly Dictionary<string, object> SummonEffects = new();
+
+        internal static void NoteSummonEffect(string assetId, string bundle, float delay)
+        {
+            lock (Gate)
+                SummonEffects[assetId] = new { assetId, bundle = "Bundles/" + bundle, sha256 = GameBundles.Sha256(bundle), delay };
+        }
 
         /// <summary>
         /// Unit view prefabs battles read: the game input each came from, with its hash, the corpulence its view
@@ -211,6 +218,7 @@ namespace WotR.Testing.Offline
                     playerContext = PlayerContext.Select(pair => new { name = pair.Key, prepared = pair.Value }).ToArray(),
                     navigation = Navigation.Values.ToArray(),
                     unitViews = UnitViews.Values.ToArray(),
+                    summonEffects = SummonEffects.Values.ToArray(),
                     checkedState = new[]
                     {
                         "EventBus global and unit subscriptions", "Rulebook global, initiator and target subscriptions",

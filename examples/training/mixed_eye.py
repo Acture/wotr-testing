@@ -74,7 +74,7 @@ def launch(root, jobs, cap, port=0):
 			WOTR_EYE_EPISODES=str(job["episodes"]),
 			WOTR_EYE_COMPACT="0",
 			WOTR_EYE_NO_DEMOS="0" if job["demo"] else "1",
-			WOTR_EYE_ANNOTATE=str(job.get("miningGap", 0)),
+			WOTR_EYE_ANNOTATE="1" if job["demo"] and job["policy"] == "bc" else "0",
 			WOTR_EYE_MIX=json.dumps(job["family"]),
 			WOTR_BC_PORT=str(port),
 		)
@@ -338,11 +338,8 @@ def rollout(directory, jobs, model, python, cap):
 
 def aggregation_jobs(config):
 	"""Visit the original training scenarios under the learner's own actions."""
-	gap = config["training"]["miningGap"]
-	if type(gap) is not int or gap <= 0:
-		raise ValueError("Expected a positive integer mining gap")
 	return [
-		dict(job, policy="bc", key=f"{job['family']['name']}-bc-{job['seed']}", miningGap=gap)
+		dict(job, policy="bc", key=f"{job['family']['name']}-bc-{job['seed']}")
 		for job in plan(config, "synthesis")
 	]
 
@@ -355,9 +352,10 @@ def aggregate(directory, jobs, model_hash):
 	counts = collections.Counter()
 	with data.open("xb") as dest:
 		for job, rows in read_runs(directory, jobs):
-			expected = {r["seed"]: r["demonstrations"] for r in rows if decisive(r)}
+			expected = {r["seed"]: r["steps"] for r in rows if decisive(r)}
+			if any(r["demonstrations"] != expected.get(r["seed"], 0) for r in rows):
+				raise ValueError("Expected a label for every clean decision")
 			seen = collections.Counter()
-			last = {}
 			counts["attempts"] += len(rows)
 			counts["clean"] += len(expected)
 			path = directory / job["key"] / "bc.demonstrations.jsonl"
@@ -366,39 +364,30 @@ def aggregate(directory, jobs, model_hash):
 					r = json.loads(line)
 					seed = r["seed"]
 					obs = r["observation"]
-					gaps = r["allyGaps"]
+					actors = [u["id"] for u in obs["units"] if u["commandable"]]
 					if (
 						seed not in expected
-						or r["step"] <= last.get(seed, -1)
+						or r["step"] != seen[seed]
 						or obs["scenario"] != job["family"]["name"]
-						or len(gaps) != len(r["action"])
-						or not any(g is not None and g <= job["miningGap"] for g in gaps)
 						or r["policy"] != "adaptive"
-						or "executed" not in r
-						or [a["unit"] for a in r["action"]]
-						!= [u["id"] for u in obs["units"] if u["commandable"]]
+						or [a["unit"] for a in r["action"]] != actors
+						or [a["unit"] for a in r["executed"]] != actors
 					):
 						raise ValueError("Invalid teacher annotation")
-					last[seed] = r["step"]
 					seen[seed] += 1
 					if seed % 5 == 0:
 						continue
 					counts["steps"] += 1
-					mine = [
-						i for i, g in enumerate(gaps) if g is not None and g <= job["miningGap"]
-					]
-					counts["commands"] += len(mine)
-					for i in mine:
-						counts["corrections"] += r["action"][i] != r["executed"][i]
-						counts["harmful_at_or_above_safe"] += gaps[i] <= 0
-					for key in ("action", "executed", "allyGaps"):
-						r[key] = [r[key][i] for i in mine]
-					dest.write((json.dumps(r) + "\n").encode("utf-8"))
+					counts["commands"] += len(actors)
+					counts["corrections"] += sum(
+						a != b for a, b in zip(r["action"], r["executed"], strict=True)
+					)
+					dest.write(line)
 			if any(seen[s] != n for s, n in expected.items()):
 				raise ValueError("Missing teacher annotations")
 			counts["episodes"] += sum(s % 5 != 0 for s in seen)
 	if not counts["commands"]:
-		raise ValueError("No harmful candidates near the best safe action")
+		raise ValueError("No teacher labels on training seeds")
 	data.with_suffix(".json").write_text(
 		json.dumps(dict(sha256=digest(data), rollout_model=model_hash, counts=counts), indent=2)
 	)

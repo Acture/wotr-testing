@@ -302,6 +302,17 @@ model's, scaled by size as the game scales it. References to models and collider
 stay null; `environment.json` lists each prefab under `battles.unitViews` with its
 bundle hash, serialized corpulence and the fields left unset.
 
+For a battle summon through `ContextActionSpawnMonster`, the action reads the
+blueprint's own prefab before it places the units. Use the installation with
+the corresponding `.unit` and removal `.fx` bundles. A snapshot lacks those
+inputs. The action uses the prefab's corpulence even if a scenario configures
+corpulence for its initial units. The game's creator queues the summoned units
+with their views, and its own rules control them and end the summon. The
+removal effect's serialized `DismemberUnitFX.Delay` affects the game even though
+the effect is invisible. See `battles.summonEffects` for the delay and bundle
+hash. Reset disposes any remaining summons and releases the preloaded resources.
+Summons do not add new command slots to the scenario roster.
+
 A scenario can configure corpulence by a unit's original size (for a polymorph's
 view, the unit's size at that moment) in two separate ways:
 
@@ -974,7 +985,8 @@ rulebook calculations.
 | `referenced-assets` | `BlueprintReferencedAssets.Get` during blueprint loading | Real entries; ScriptableObjects mapped from `blueprint.assets`, native assets (sprites, textures, prefabs, meshes) null. Mapped ScriptableObjects read as alive under Unity's checks (`if (asset)`, `asset != null`), as loaded assets do; fields of Unity's own structs that Unity serializes under another name (`Bounds.m_Extent`, `LayerMask.m_Bits`) go to their managed fields |
 | `settings-asset` | `SettingsValues` | Mapped from the real asset, including difficulty presets |
 | `runtime-images` | `Texture2D` constructors, `ImageConversion.LoadImage`, `Sprite.Create` | Images a mod builds at run time (icons from PNG files) have no native texture: constructors are skipped, `LoadImage` returns false and `Sprite.Create` returns null, like native assets |
-| `unity-random` | `UnityEngine.Random` native entries (`InitState`, integer and float `Range`, `value`, `state`, legacy `seed`) | One `System.Random`, seed `1` at startup. Integer results are `[min, max)`. Float `Range` and `value` are `[min, max)`. This is not the Unity player's sequence. `Random.state` values work only in the same process. Negative seeds follow `System.Random`'s absolute value |
+| `unity-random` | `UnityEngine.Random` native entries (`InitState`, integer and float `Range`, `insideUnitCircle`, `value`, `state`, legacy `seed`) | One `System.Random`, seed `1` at startup. Integer results are `[min, max)`. Float `Range` and `value` are `[min, max)`. Rejection sampling from two float ranges gives a uniform point in the unit disk. The Unity player's sequence differs. `Random.state` values work only in the same process. Negative seeds follow `System.Random`'s absolute value |
+| `summon-prefabs` | Battle summon view and removal effect loads, view instantiation and scene placement | Read the serialized components in the bundles named by `locationlist.json` into the game's resource cache. Instantiate a view with the requested transform. Queue the unit without moving the view to the absent BaseMechanics scene. The game reads the removal delay from the effect. Rendering stays disabled |
 | `system-random-observe` | `System.Random` constructors | Counted only. The game's own instances stay in place and do not take the game seed. An unseeded construction during `RuleScope` is reported on that result |
 | `profiling-counters` | `Owlcat.Runtime.Core.ProfilingCounters.Counter.AddMeasurement` | Skipped. It files a timing under the current Unity frame (`Time.frameCount`), which does not exist offline; it wraps, for example, the event raised when a unit's position changes. Only profiler statistics are affected |
 | `unity-math` | `Quaternion`, `Matrix4x4`, `Vector3` and `Bounds` native math | Managed versions with Unity's conventions (left-handed basis, Euler order Z, X, Y): look rotation, Euler conversion, inverse, angle-axis, from-to, lerp and slerp, matrix inverse, determinant, transpose, identity check and TRS, vector rotate-towards and slerp, and whether bounds contain a point (a point on a face is inside). Used for example when a unit turns or the game's A* code builds a graph transform. Results can differ from Unity's native code in the last bits of a float |
@@ -997,7 +1009,7 @@ rulebook calculations.
 | `external-control` | `AiBrainController.TickBrain` for units of `BattleScenario.ControlledSides` | Skipped for those units only, at the consumer's request: the game's AI does not choose their actions in real time or on their turns, not even the actions it takes for party members with their AI switched off. Units of other sides keep the game's AI. A difference from the game, counted in the report |
 | `asset-names` | `Object.name` of ScriptableObjects mapped from `blueprint.assets` | The asset's serialized `m_Name`, which Unity keeps in native memory; the game reads it, for example, as the key of a keyboard binding. Any other object's name fails as `unity-runtime-required` |
 | `loading-process` | `LoadingProcess.Instance` while a battle runs | A `LoadingProcess` without a GameObject for the battle: a battle loads no scenes and shows no loading screens. The game's code asks it as usual (the turn-based `CombatController` resets the manual loading screen when combat starts); its `Update` and coroutines never run |
-| `main-thread-dispatcher` | UniRx `MainThreadDispatcher` while a battle runs | A dispatcher without a GameObject for the battle. Actions the game posts to the main thread (for example when turn-based combat ends) run in the dispatcher's own `Update` at the end of every battle frame and once when the battle stops, as Unity's next frame would; its coroutines are not started |
+| `main-thread-dispatcher` | UniRx `MainThreadDispatcher` while a battle runs | A dispatcher without a GameObject for the battle. Actions the game posts to the main thread run in the dispatcher's own `Update` at the end of every battle frame and once when the battle stops. One-shot `MainThreadScheduler.DelayAction` timers resume after Update on the scaled battle clock, no earlier than the following frame. UniRx handles cancellation and invocation. Cleanup discards pending timers. Other coroutines still require Unity |
 | `pointer` | `Game.ClickEventsController` and the pointer's object, position and clicks while a battle runs | The game's `DefaultPointerController`, set as `SetupPublicControllers` sets it, without its `Tick`: no mouse, camera or level to cast rays into. The battle environment points it at a unit's view or a point of the ground (no object, as no level is loaded) and clicks as `PointerController.Tick` handles a left click: the game picks the handler by its priorities, the current turn may ignore the click, and the handler's `OnClick` runs. Hover changes are announced as the pointer announces them. After a step's clicks the pointer moves off the units, as the player moves the mouse away, so the game's predictions for the unit under the pointer do not run on a target that died there (a loot prediction on a corpse reads the view's click collider, which a stand-in lacks). At cleanup, before the units go, the pointer moves off the unit it is on and the player's selection is cleared as an unloading area clears it (`SelectionCharacterController.OnAreaBeginUnloading`); the reset compares both |
 | `path-preview` | `PathVisualizer` while a battle runs | The turn-based path preview without a GameObject; its line renderer and decals are stand-ins without native objects. Its `Update` runs every battle frame, the game's predictions ask it for the path of the command under the pointer, and its movement simulation shortens a move to the movement left. Only drawing the line (`DecimateLine`, `SetGradientsToRenderer`: points, colors, materials, decal positions) is skipped |
 | `bark` | `Game.UI.BarkManager` while a battle runs | A bark player that shows nothing and returns no handle, instead of the one the UI's overtips register. `UnitLifeController` calls it directly for the "crippled" notice when a player-faction unit at death's door comes to; code that goes through `UIAccess.Bark` already skips a missing player |
@@ -1021,9 +1033,12 @@ game would ask Unity for the system language.
 - **Runtime.** `mono` uses the game's runtime and class libraries but no Unity
   player; `netfx` adds the differences listed under [Runtimes](#runtimes). Either
   can hide a failure that needs the engine. Confirm important results in the game.
-- **No engine.** Unit views, scenes, physics, pathing, animation and rendering do
-  not exist. Spawning through `EntityCreationController` needs a view prefab; use
-  pre-made units instead, for example the pre-made path of `RuleSummonUnit`.
+- **No engine.** Outside the battle environment, native views, scenes, physics,
+  pathing, animation and rendering require Unity. The battle summon path above
+  covers simple unit prefabs such as
+  the giant frog. Other `EntityCreationController` spawns, dolls, customization
+  variants and loot that requires a scene may need Unity. Outside battles use
+  the pre-made path of `RuleSummonUnit`.
 - **Character-creation pregens.** Pregens such as `MC_Human_M_Cavalier_Base` are
   templates for character creation. Their class levels come from a feature list
   with `AddClassLevels`, but the blueprint's `ClassLevelLimit` is 0, so the game

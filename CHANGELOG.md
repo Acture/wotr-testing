@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Offline battles can resolve the Aasimar nature summon of giant frogs.
+  The installation supplies the view and removal effect bundles. A snapshot
+  alone lacks them. The game places and expires the summons, and reset
+  removes any still present.
 - Offline battles reset the game mode factory on cleanup. A concentration
   check queued on the final frame could otherwise run on a disposed caster
   during the next battle's opening.
@@ -14,8 +18,9 @@
   Mixed encounters start on walkable ground with room for the elite.
   The two-fighter encounters use 200 base enemy HP on this layout.
   Each patient can have several pending cures. The teacher leaves them
-  in place. The clone learns from extra labels when a harmful ally choice
-  competes with a safe command. The trainer also ranks waiting above
+  in place. The clone learns from teacher labels for every actor at each
+  decision it reaches in clean training fights. Regenerate older partial
+  DAgger annotations. The trainer also ranks waiting above
   harmful orders. All candidates remain selectable during play.
   Four openings vary enemy HP and opening damage independently. Reports
   separate response times, recovery, coverage, casts, successful Will saves

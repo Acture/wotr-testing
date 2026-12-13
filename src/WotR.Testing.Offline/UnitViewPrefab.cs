@@ -180,7 +180,7 @@ namespace WotR.Testing.Offline
             return null;
         }
 
-        private static UnitViewPrefab Read(string assetId, string bundle, string path)
+        internal static UnitViewPrefab Read(string assetId, string bundle, string path)
         {
             lock (Gate)
             {

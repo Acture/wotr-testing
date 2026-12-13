@@ -140,6 +140,7 @@ namespace WotR.Testing.Offline
         internal void Frame()
         {
             BattleClock.BeginFrame();
+            MainThreadDispatcherStandIn.BeginFrame();
             BattleWeaponSets.BeginFrame();
             navigation.Update();
             var game = Game.Instance;
@@ -150,6 +151,7 @@ namespace WotR.Testing.Offline
             PathVisualizerStandIn.Update();
             MainThreadDispatcherStandIn.Update();
             // Coroutines resume after every Update of the frame.
+            MainThreadDispatcherStandIn.ResumeTimers();
             BattleWeaponSets.Update();
         }
 

@@ -89,6 +89,16 @@ namespace WotR.Testing.Offline
 
         internal static void MarkDead(UnityEngine.Object value) => CachedPointer.SetValue(value, IntPtr.Zero);
 
+        // A spawned view has a transform before CreateEntityData reads it. Once attached,
+        // the unit's position and orientation take over, just as for the initial roster.
+        internal static UnitEntityView ClonePrefab(UnitEntityView prefab, Vector3 position, Quaternion rotation)
+        {
+            var view = Instantiate(StandIns[prefab].Prefab);
+            StoredPositions[view.Transform] = position;
+            StoredRotations[view.Transform] = rotation;
+            return view;
+        }
+
         /// <summary>What UnitEntityData.AttachToViewOnLoad(null) does for a new unit: it creates the view and attaches it.</summary>
         internal static void Attach(UnitEntityData unit)
         {
@@ -177,6 +187,8 @@ namespace WotR.Testing.Offline
             var unit = (UnitEntityData)data;
             SetData.Invoke(view, new object[] { unit });
             view.UniqueId = unit.UniqueId;
+            StoredPositions.Remove(standIn.Transform);
+            StoredRotations.Remove(standIn.Transform);
             Transforms[standIn.Transform] = unit;
             view.Blueprint = unit.Blueprint;
             RacialPetScaleCoeff.SetValue(view, unit.Master == null

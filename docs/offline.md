@@ -313,6 +313,18 @@ the effect is invisible. See `battles.summonEffects` for the delay and bundle
 hash. Reset disposes any remaining summons and releases the preloaded resources.
 Summons do not add new command slots to the scenario roster.
 
+The mixed Evil Eye encounters expose three Aasimar Summon Nature's Ally
+variants to the witches. Local battle tests cast each one, observe the
+summoned units attack, wait for removal and check that reset releases
+both cached assets. All three use the same removal effect with a delay
+of 2.5 seconds.
+
+| Ability blueprint | Summoned unit | Prefab radius |
+| --- | --- | --- |
+| `SummonNaturesAllyAasimarSingle` | Leopard | 1 m |
+| `SummonNaturesAllyAasimard3` | Giant frog | 0.9 m |
+| `SummonNaturesAllyAasimard4plus1` | Mite | 0.5 m |
+
 A scenario can configure corpulence by a unit's original size (for a polymorph's
 view, the unit's size at that moment) in two separate ways:
 
@@ -1034,9 +1046,9 @@ game would ask Unity for the system language.
   player; `netfx` adds the differences listed under [Runtimes](#runtimes). Either
   can hide a failure that needs the engine. Confirm important results in the game.
 - **No engine.** Outside the battle environment, native views, scenes, physics,
-  pathing, animation and rendering require Unity. The battle summon path above
-  covers simple unit prefabs such as
-  the giant frog. Other `EntityCreationController` spawns, dolls, customization
+  pathing, animation and rendering require Unity. For the tested summons and
+  their bundle requirements see [Battles](#battles).
+  Other `EntityCreationController` spawns, dolls, customization
   variants and loot that requires a scene may need Unity. Outside battles use
   the pre-made path of `RuleSummonUnit`.
 - **Character-creation pregens.** Pregens such as `MC_Human_M_Cavalier_Base` are

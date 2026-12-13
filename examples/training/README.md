@@ -211,8 +211,12 @@ is 9 to 15 seconds. The fixture starts the timer at
 the first decision observing combat. At the first decision at or after the
 deadline with a conscious fighter in combat, it uses the same rule for that
 fighter's current HP plus one. A conscious teammate takes the hit if the
-preferred fighter is already down. The fixture checks for unconsciousness
-after a frame and takes a fresh observation before requesting orders.
+preferred fighter is already down. The fixture runs one frame and takes a
+fresh observation before requesting orders. Another attack can land in that
+frame and kill the fighter directly. The episode continues with the game's
+result. A direct death counts as a fall and sets `fall.fatal` to `true`.
+Otherwise the field is omitted. If the fighter stays conscious, the hit
+still counts as spent and `fall.downAt` stays null.
 The schedule stays outside the observation. Different orders can change the
 exact decision time. Battles ending before the event still count toward
 overall win rates and appear separately in the event summary.
@@ -322,7 +326,8 @@ denominator yields `null`. A successful save still applies the hex for one round
 A direct damage order here means Boneshaker or
 Ear-Piercing Scream. The rush trigger always describes the teacher's
 assessment of a visited state. For mid-fight events, `fall` gives the time
-from confirmed unconsciousness to the first cure order for that fighter,
+from the first observation of unconsciousness or death after the hit to
+the first cure order for that fighter,
 the first cure command acting on that target, the first positive healing
 resolved by `RuleHealDamage` on that fighter (`heal_effect`), the first
 decision observing recovery, and the first subsequent Evil Eye cast.
@@ -331,7 +336,7 @@ sample count. A zero order delay means a response at the same decision.
 Coverage splits cumulative time with the hex active at the knockout,
 including the portions of effects spanning it. The denominator is total
 game time in the corresponding window across clean decisive fights with
-a confirmed knockout.
+an observed fall, including fatal hits.
 
 Each episode records resource deltas, acted commands, trigger onsets and
 response choices. Response win rates condition on a choice and do not measure

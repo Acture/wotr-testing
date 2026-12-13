@@ -1,5 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using Kingmaker.Blueprints;
+using Kingmaker.EntitySystem.Entities;
+using Kingmaker.PubSubSystem;
+using Kingmaker.UnitLogic.Commands;
+using Kingmaker.UnitLogic.Commands.Base;
 using Kingmaker.UnitLogic.Parts;
 using WotR.Testing.Offline;
 using Xunit;
@@ -173,6 +179,7 @@ namespace WotR.Testing.BattleTests
             var fall = RunToRecovery(setup, 63501);
             Assert.True(fall.DownAt >= fall.CombatAt + fall.Delay);
             Assert.Equal(-1, fall.HpAfter);
+            Assert.False(fall.Fatal);
             Assert.True(fall.Response >= 0 && fall.CureAct >= fall.Response);
             Assert.True(fall.Recovered >= fall.CureAct);
             Assert.Equal(3, fall.EyeBefore);
@@ -180,10 +187,88 @@ namespace WotR.Testing.BattleTests
 
         private static MixedEncounter CrowdedMelee() => new()
         {
-            Name = "blocked-approach", TwoFighters = true, Armor = 33, Hp = 140, Strength = 22, Will = 5,
+            Name = "crowded-melee", TwoFighters = true, Armor = 33, Hp = 140, Strength = 22, Will = 5,
             Haste = 25, EnemyHaste = 20, WitchX = 44, WitchZ = -68, FastHealing = 5,
             SpellResistance19 = true, FallMinSeconds = 9, FallMaxSeconds = 15,
         };
+
+        private static MixedEncounter Split() => new()
+        {
+            Name = "split", Armor = 31, Hp = 144, Strength = 22, Will = 6, Haste = 22, EnemyHaste = 18,
+            WitchX = 47.2f, WitchZ = -65.2f, SpellResistance19 = true,
+        };
+
+        [Theory]
+        [InlineData(64491, false, 20, -18)]
+        [InlineData(78114, true, 13, -19)]
+        public void ASecondHitInTheSettlementFrameCanKillThePatient(int seed, bool twins, int hit, int hp)
+        {
+            game.RequireGame();
+            var setup = twins ? CrowdedMelee() : Split();
+            if (twins) setup.Hp = 200;
+            setup.FallMinSeconds = 9;
+            setup.FallMaxSeconds = 15;
+            var fall = RunToRecovery(setup, seed);
+            Assert.Equal("fighter", fall.Target);
+            Assert.Equal(hit, fall.Damage);
+            Assert.Equal(hp, fall.HpAfter);
+            Assert.True(fall.Fatal);
+            Assert.True(fall.DownAt >= fall.CombatAt + fall.Delay);
+            Assert.Null(fall.Recovered);
+        }
+
+        private sealed class SummonAttacks : IUnitCommandActHandler
+        {
+            internal readonly HashSet<UnitEntityData> Attackers = new();
+
+            public void HandleUnitCommandDidAct(UnitCommand command)
+            {
+                if (command is UnitAttack && command.Executor.Get<UnitPartSummonedMonster>() != null)
+                    Attackers.Add(command.Executor);
+            }
+        }
+
+        [Theory]
+        [InlineData("witch", 64020, "Single", "LeopardSummoned", 1, 1f)]
+        [InlineData("guard", 64027, "d3", "GiantFrogSummoned", 2, 0.9f)]
+        [InlineData("witch", 64020, "d4plus1", "MiteSummoned", 2, 0.5f)]
+        public void AasimarSummonsActAndLeaveBeforeReset(string caster, int seed, string variant,
+            string blueprint, int count, float corpulence)
+        {
+            game.RequireGame();
+            using var env = Start(Split(), seed);
+            var attacks = new SummonAttacks();
+            env.Battle.Subscribe(attacks);
+            var o = env.Observe();
+            var cast = o.Candidates.Single(c => c.Unit == caster && c.Target == "elite"
+                && c.Ability == "ability:SummonNaturesAllyAasimar" + variant);
+            env.Step(o.Commandable.Select(id => id == caster ? cast
+                : id == "fighter" ? BattleAction.Attack(id, "elite") : BattleAction.Wait(id)));
+            env.Battle.Run(TimeSpan.FromSeconds(1));
+            var summons = Kingmaker.Game.Instance.State.Units.All
+                .Where(u => u.Get<UnitPartSummonedMonster>() != null).ToArray();
+            Assert.Equal(count, summons.Length);
+            var prefab = summons[0].Blueprint.Prefab.AssetId;
+            var effect = summons[0].Blueprint.Visual.BloodPuddleFx.AssetId;
+            Assert.True(ResourcesLibrary.HasLoadedResource(prefab));
+            env.Battle.Run(TimeSpan.FromSeconds(6));
+            Assert.All(summons, u =>
+            {
+                Assert.Equal(blueprint, u.Blueprint.name);
+                Assert.True(u.View && u.View.AgentASP);
+                Assert.Equal(corpulence, u.View.Corpulence, 4);
+                Assert.Contains(u, attacks.Attackers);
+                Assert.True(u.State.IsConscious);
+            });
+            for (var i = 0; i < 75 && summons.Any(u => !u.IsDisposed); i++)
+                env.Battle.Run(TimeSpan.FromSeconds(1));
+            Assert.All(summons, u => Assert.True(u.IsDisposed));
+            Assert.True(ResourcesLibrary.HasLoadedResource(effect));
+            env.Reset(seed + 1);
+            Assert.False(ResourcesLibrary.HasLoadedResource(prefab));
+            Assert.False(ResourcesLibrary.HasLoadedResource(effect));
+            Assert.True(env.Battle.LastCleanup.Clean);
+        }
 
         [Theory]
         [InlineData(false)]

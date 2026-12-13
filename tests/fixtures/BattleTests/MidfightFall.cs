@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json.Serialization;
 using Kingmaker;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.PubSubSystem;
@@ -20,6 +21,8 @@ namespace WotR.Testing.BattleTests
         public string Target { get; private set; }
         public int Damage { get; private set; }
         public int? HpAfter { get; private set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Fatal { get; private set; }
         public double? DownAt { get; private set; }
         public double? EyeBefore { get; private set; }
         public double? AttackBefore { get; private set; }
@@ -56,9 +59,13 @@ namespace WotR.Testing.BattleTests
             Damage = fighter.HitPoints + 1;
             MixedEncounter.Hit(env.Battle, Target, Damage);
             var after = env.Observe();
-            HpAfter = after.Unit(Target).HitPoints;
-            if (after.Unit(Target).LifeState != "Unconscious")
-                throw new InvalidOperationException("Scenario hit did not cause unconsciousness.");
+            // An attack can land before the life controller ticks in the same frame.
+            // Count a direct death as a fall. Target consumes the hit even if the
+            // patient stays conscious, in which case there is no recovery to time.
+            var settled = after.Unit(Target);
+            HpAfter = settled.HitPoints;
+            if (settled.Conscious) return after;
+            Fatal = settled.LifeState == "Dead";
             downTime = after.GameTime.TotalSeconds;
             DownAt = downTime - start;
             EyeBefore = eye();

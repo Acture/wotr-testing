@@ -2,10 +2,14 @@
 
 ## Unreleased
 
-- Offline battles can resolve the Aasimar nature summon of giant frogs.
+- Offline battles can resolve all three Aasimar nature summons in the
+  mixed Evil Eye encounters (leopard, giant frogs and mites).
   The installation supplies the view and removal effect bundles. A snapshot
   alone lacks them. The game places and expires the summons, and reset
   removes any still present.
+- Mixed Evil Eye battles now keep episodes where another attack kills
+  the fighter in the frame of a scheduled hit. These falls record
+  `fall.fatal` and count toward the recovery statistics.
 - Offline battles reset the game mode factory on cleanup. A concentration
   check queued on the final frame could otherwise run on a disposed caster
   during the next battle's opening.

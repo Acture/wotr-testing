@@ -8,10 +8,11 @@
   decisions and reports paired outcomes, resource use and harmful ally targets.
   The teacher weighs current HP against remaining spells under pressure.
   Seeded mid-fight knockouts test rescue and returning to hex maintenance.
-  The teacher estimates time to treatment and reassigns a stalled approach
-  when another cure is available. The clone observes the same progress
-  signals. Reports record stalls and time the healing separately from
-  the cure command and the first observation of recovery.
+  Each patient can have several pending cures. The teacher tracks their
+  progress independently and remembers failed approaches until the patient
+  recovers or the geometry changes. The clone learns from the teacher's
+  labels on rescue situations it encounters during play. Reports distinguish
+  stalls, healing orders, effective healing and observed recovery.
   Four openings vary enemy HP and opening damage independently. Reports
   separate response times, recovery, coverage, casts, successful Will saves
   and one-round applications.

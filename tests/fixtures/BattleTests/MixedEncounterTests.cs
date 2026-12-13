@@ -189,6 +189,50 @@ namespace WotR.Testing.BattleTests
             Assert.True(fall.Recovered >= fall.HealEffect);
         }
 
+        [Fact]
+        public void TwoCuresForTheSamePatientHaveIndependentProgress()
+        {
+            game.RequireGame();
+            var setup = Opening(101);
+            using var env = BattleEnvironment.Start(setup.Scenario(), 63501, new BattleEnvironmentOptions
+                { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(1.0 / 30) });
+            setup.Prepare(env.Battle);
+            var p = new MixedPolicy();
+            var o = env.Observe();
+            p.Observe(o, env.Battle, 0, 0, 0, 0);
+            var cures = o.Commandable.Select(id => o.Candidates.First(c => c.Unit == id
+                && c.Kind == BattleActionKind.UseAbility && c.Target == "fighter"
+                && c.Ability.Contains("CureSeriousWoundsCast"))).ToArray();
+            Assert.Equal(2, cures.Length);
+            p.Record(o, cures);
+            o = env.Step(cures).Observation;
+            p.Observe(o, env.Battle, 0, 0, 0, 0);
+            foreach (var id in new[] { "guard", "witch" })
+            {
+                Assert.True(p.Rescue.Routes["fighter"][id].Pending);
+                Assert.Equal(BattleActionKind.Wait, p.Choose(o, id, "adaptive").Kind);
+            }
+        }
+
+        [Fact]
+        public void TwoFailedApproachesDoNotSendTheOriginalHealerBack()
+        {
+            game.RequireGame();
+            var p = new MixedPolicy();
+            RunToRecovery(CrowdedMelee(), 64524, p, "fighter");
+            Assert.True(p.Stalls.Count >= 2);
+            Assert.Equal("witch", p.Stalls[0].Replacement);
+            Assert.Equal("witch", p.Stalls[1].Unit);
+            Assert.Null(p.Stalls[1].Replacement);
+        }
+
+        [Fact]
+        public void InvalidRetryGeometryFailsBeforeTheFirstOrder()
+        {
+            Assert.Throws<ArgumentException>(() => new MixedPolicy(new RescueSettings { RetryAngleDegrees = 0 }));
+            Assert.Throws<ArgumentException>(() => new MixedPolicy(new RescueSettings { ObstacleChangeMeters = 0 }));
+        }
+
         private static MidfightFall RunToRecovery(MixedEncounter setup, int seed, MixedPolicy p = null,
             string firstPotion = null)
         {

@@ -3,8 +3,10 @@
 import importlib
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "examples/training"
 sys.path.insert(0, str(SOURCE))
@@ -82,6 +84,51 @@ class MixedTests(unittest.TestCase):
 			for job in mixed_eye.plan(self.config, stage):
 				self.assertIn(job["family"], self.config["families"])
 				self.assertNotIn("rescue", job["family"])
+
+	def test_dagger_reuses_only_synthesis_seeds_for_rescue_rollouts(self):
+		def pool(jobs):
+			return {s for j in jobs for s in range(j["seed"], j["seed"] + j["episodes"])}
+
+		demos = mixed_eye.plan(self.config, "synthesis")
+		jobs = mixed_eye.aggregation_jobs(self.config)
+		self.assertTrue(all(j["demo"] and j["policy"] == "bc" for j in jobs))
+		self.assertEqual(len({j["key"] for j in jobs}), len(jobs))
+		self.assertEqual({j["family"]["name"] for j in jobs}, {"fallSplit", "fallTwins"})
+		self.assertEqual(pool(j for j in jobs if j["family"]["twoFighters"]), pool(demos))
+		self.assertEqual(
+			pool(j for j in jobs if not j["family"]["twoFighters"]),
+			pool(j for j in demos if j["family"]["name"] == "fallSplit"),
+		)
+		self.assertTrue(pool(jobs).isdisjoint(pool(mixed_eye.plan(self.config, "evaluation"))))
+
+	def test_dagger_preserves_teacher_labels_and_excludes_holdout_seeds(self):
+		job = mixed_eye.aggregation_jobs(self.config)[0]
+		rows = [episode(s, demonstrations=1) for s in (1, 5)]
+		annotation = dict(
+			step=3,
+			policy="adaptive",
+			observation=dict(
+				scenario=job["family"]["name"], units=[dict(id="witch", commandable=True)]
+			),
+			context=dict(routes={"fighter": {"fighter2": {"stalled": True}}}),
+			action=[dict(unit="witch", kind="UseAbility")],
+			executed=[dict(unit="witch", kind="Wait")],
+		)
+		with (
+			tempfile.TemporaryDirectory() as temp,
+			patch.object(mixed_eye, "read_runs", return_value=[(job, rows)]),
+		):
+			directory = Path(temp) / "rollout"
+			out = directory / job["key"]
+			out.mkdir(parents=True)
+			labels = out / "bc.demonstrations.jsonl"
+			labels.write_text("".join(json.dumps(dict(annotation, seed=s)) + "\n" for s in (1, 5)))
+			data = mixed_eye.aggregate(directory, [job], "checkpoint")
+			self.assertEqual(json.loads(data.read_text()), dict(annotation, seed=1))
+			manifest = json.loads(data.with_suffix(".json").read_text())
+			self.assertEqual(manifest["sha256"], mixed_eye.digest(data))
+			self.assertEqual(manifest["counts"]["corrections"], 1)
+			self.assertEqual(manifest["counts"]["stalled"], 1)
 
 	def test_overlapping_seeds_and_fractional_episodes_fail(self):
 		self.config["synthesis"]["episodes"] = 13

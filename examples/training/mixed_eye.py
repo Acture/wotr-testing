@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -73,6 +74,7 @@ def launch(root, jobs, cap, port=0):
 			WOTR_EYE_EPISODES=str(job["episodes"]),
 			WOTR_EYE_COMPACT="0",
 			WOTR_EYE_NO_DEMOS="0" if job["demo"] else "1",
+			WOTR_EYE_ANNOTATE="1" if job["demo"] and job["policy"] == "bc" else "0",
 			WOTR_EYE_MIX=json.dumps(job["family"]),
 			WOTR_BC_PORT=str(port),
 		)
@@ -215,8 +217,6 @@ def read_runs(root, jobs):
 
 def combine(root, config):
 	"""Keep an exact episode mix, never selecting on the winner."""
-	import collections
-
 	from mixed_summary import decisive
 
 	quota = {
@@ -279,12 +279,15 @@ def cpu_process(cmd, log):
 		)
 
 
-def train(root, config, python):
-	data, model = root / "mixed.jsonl", root / "policy.pt"
+def fit(root, config, python, datasets, model):
 	if model.exists() or (root / "freeze.json").exists():
 		raise ValueError("Use a fresh output directory")
-	if digest(data) != json.loads((root / "dataset.json").read_text())["sha256"]:
-		raise ValueError("Dataset changed")
+	for data in datasets:
+		manifest = (
+			root / "dataset.json" if data.name == "mixed.jsonl" else data.with_suffix(".json")
+		)
+		if digest(data) != json.loads(manifest.read_text())["sha256"]:
+			raise ValueError("Dataset changed")
 	settings = config["training"]
 	proc = cpu_process(
 		[
@@ -295,7 +298,7 @@ def train(root, config, python):
 			"--device",
 			"cpu",
 			"--data",
-			data,
+			*datasets,
 			"--output",
 			model,
 			"--epochs",
@@ -305,23 +308,135 @@ def train(root, config, python):
 			"--ally-margin",
 			str(settings["allyMargin"]),
 		],
-		root / "train.log",
+		model.with_suffix(".log"),
 	)
 	if proc.wait() or not model.exists():
-		raise RuntimeError("Training failed. Inspect train.log")
+		raise RuntimeError(f"Training failed. Inspect {model.with_suffix('.log')}")
+
+
+def rollout(directory, jobs, model, python, cap):
+	with socket.socket() as sock:
+		sock.bind(("127.0.0.1", 0))
+		port = sock.getsockname()[1]
+	log = directory.with_suffix(".service.log")
+	server = cpu_process([python, "-u", CLONE, "serve", "--model", model, "--port", str(port)], log)
+	try:
+		for _ in range(90):
+			if "BC ready" in log.read_text():
+				break
+			if server.poll() is not None:
+				raise RuntimeError("Clone service failed to start")
+			time.sleep(1)
+		else:
+			raise TimeoutError("Clone service")
+		launch(directory, jobs, cap, port)
+	finally:
+		if server.poll() is None:
+			server.terminate()
+		server.wait(timeout=15)
+
+
+def aggregation_jobs(config):
+	"""Reuse only synthesis seeds. Give the two-fighter rescue the full pool."""
+	jobs = []
+	for job in plan(config, "synthesis"):
+		for family in config["families"]:
+			if "fallMinSeconds" not in family:
+				continue
+			if not family["twoFighters"] and family["name"] != job["family"]["name"]:
+				continue
+			jobs.append(
+				dict(
+					job,
+					policy="bc",
+					key=f"{family['name']}-bc-{job['seed']}",
+					family=dict(family, rescue=config["rescue"]),
+				)
+			)
+	return jobs
+
+
+def aggregate(directory, jobs, model_hash):
+	"""Append teacher labels for clean learner states, keeping holdout seeds out."""
+	from mixed_summary import decisive
+
+	data = directory.with_suffix(".jsonl")
+	counts = collections.Counter()
+	with data.open("xb") as dest:
+		for job, rows in read_runs(directory, jobs):
+			expected = {r["seed"]: r["demonstrations"] for r in rows if decisive(r)}
+			seen = collections.Counter()
+			last = {}
+			counts["attempts"] += len(rows)
+			counts["clean"] += len(expected)
+			path = directory / job["key"] / "bc.demonstrations.jsonl"
+			with path.open("rb") as stream:
+				for line in stream:
+					r = json.loads(line)
+					seed = r["seed"]
+					obs = r["observation"]
+					routes = r["context"]["routes"]
+					if (
+						seed not in expected
+						or r["step"] <= last.get(seed, -1)
+						or obs["scenario"] != job["family"]["name"]
+						or not routes
+						or r["policy"] != "adaptive"
+						or "executed" not in r
+						or [a["unit"] for a in r["action"]]
+						!= [u["id"] for u in obs["units"] if u["commandable"]]
+					):
+						raise ValueError("Invalid teacher annotation")
+					last[seed] = r["step"]
+					seen[seed] += 1
+					if seed % 5 == 0:
+						continue
+					counts["steps"] += 1
+					counts["commands"] += len(r["action"])
+					if any(a["stalled"] for team in routes.values() for a in team.values()):
+						counts["stalled"] += len(r["action"])
+					for label, actual in zip(r["action"], r["executed"], strict=True):
+						counts["corrections"] += label != actual
+					dest.write(line)
+			if any(seen[s] != n for s, n in expected.items()):
+				raise ValueError("Missing teacher annotations")
+			counts["episodes"] += sum(s % 5 != 0 for s in seen)
+	if not counts["commands"]:
+		raise ValueError("No rescue annotations")
+	data.with_suffix(".json").write_text(
+		json.dumps(dict(sha256=digest(data), rollout_model=model_hash, counts=counts), indent=2)
+	)
+	return data
+
+
+def train(root, config, python, cap, initial=None):
+	datasets = [root / "mixed.jsonl"]
+	rounds = config["training"].get("aggregationRounds", 0)
+	if rounds not in (0, 1, 2):
+		raise ValueError("Expected zero, one or two aggregation rounds")
+	for i in range(rounds):
+		directory = root / f"dagger-{i + 1}"
+		if initial is None:
+			initial = root / f"learner-{i}.pt"
+			fit(root, config, python, datasets, initial)
+		jobs = aggregation_jobs(config)
+		checksum = digest(initial)
+		rollout(directory, jobs, initial, python, cap)
+		if digest(initial) != checksum:
+			raise ValueError("Rollout model changed")
+		datasets.append(aggregate(directory, jobs, checksum))
+		initial = None
+	fit(root, config, python, datasets, root / "policy.pt")
 
 
 def evaluate(root, config, python, cap):
 	model = root / "policy.pt"
 	jobs = plan(config, "evaluation")
-	with socket.socket() as sock:
-		sock.bind(("127.0.0.1", 0))
-		port = sock.getsockname()[1]
-	log = root / "service.log"
 	ref = Path("artifacts/bin/WotR.Testing.BattleTests/Release/net48")
 	files = [
 		model,
 		root / "dataset.json",
+		*sorted(root.glob("dagger-*.json")),
 		root / "policy.json",
 		CLONE,
 		Path(__file__),
@@ -334,21 +449,7 @@ def evaluate(root, config, python, cap):
 	)
 	with (root / "freeze.json").open("x") as f:
 		json.dump(freeze, f, indent=2)
-	server = cpu_process([python, "-u", CLONE, "serve", "--model", model, "--port", str(port)], log)
-	try:
-		for _ in range(90):
-			if "BC ready" in log.read_text():
-				break
-			if server.poll() is not None:
-				raise RuntimeError("Clone service failed to start")
-			time.sleep(1)
-		else:
-			raise TimeoutError("Clone service")
-		launch(root / "evaluation", jobs, cap, port)
-	finally:
-		if server.poll() is None:
-			server.terminate()
-		server.wait(timeout=15)
+	rollout(root / "evaluation", jobs, model, python, cap)
 	if freeze["sha256"] != {f.name: digest(f) for f in files}:
 		raise RuntimeError("Inputs changed during evaluation")
 
@@ -360,6 +461,7 @@ def main():
 	parser.add_argument(
 		"stage", choices=("screen", "synthesis", "train", "evaluation", "summary", "all")
 	)
+	parser.add_argument("--rollout-model", type=Path, help="Optional initial DAgger checkpoint")
 	parser.add_argument("--config", type=Path, default=HERE / "mixed_eye.json")
 	parser.add_argument("--out", type=Path, required=True)
 	parser.add_argument("--python", default=sys.executable, help="Python with NumPy and PyTorch")
@@ -387,7 +489,7 @@ def main():
 	if config != json.loads((root / "config.json").read_text()):
 		raise ValueError("Configuration changed since synthesis")
 	if args.stage in ("train", "all"):
-		train(root, config, args.python)
+		train(root, config, args.python, args.workers, args.rollout_model)
 	if args.stage in ("evaluation", "all"):
 		evaluate(root, config, args.python, args.workers)
 	if args.stage in ("summary", "evaluation", "all"):

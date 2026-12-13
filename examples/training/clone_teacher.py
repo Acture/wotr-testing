@@ -21,8 +21,8 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
-ENTITY_FEATURES = 51
-CANDIDATE_FEATURES = 28
+ENTITY_FEATURES = 57
+CANDIDATE_FEATURES = 37
 HARMFUL_ALLY = 25
 
 
@@ -47,6 +47,22 @@ def options(obs: dict, unit: str) -> list[int]:
 	]
 
 
+def rescue_features(routes: dict, actor: str) -> list[float]:
+	"""Compare approaches to a single patient without passing in a teacher action."""
+	route = routes.get(actor, {})
+	other = [v for k, v in routes.items() if k != actor]
+	available = [v["estimate"] for v in other if not v["failedRoute"] and not v["pending"]]
+	gap = min(available) - route["estimate"] if available and route else 0
+	return [
+		float(route.get("pending", False)),
+		float(route.get("failedRoute", False)),
+		float(any(v["pending"] and not v["stalled"] for v in other)),
+		float(any(v["stalled"] for v in other)),
+		float(bool(available)),
+		float(gap > 0) - float(gap < 0),
+	]
+
+
 def encode(
 	obs: dict,
 	unit: str,
@@ -60,8 +76,16 @@ def encode(
 	ids = {u["id"]: i for i, u in enumerate(units)}
 	me = units[ids[unit]]
 	entities = []
+	routes = context.get("routes", {})
 	for u in units:
-		approach = (context.get("approaches") or {}).get(u["id"], {})
+		uid = u["id"]
+		# Preserve every rescuer's own command even with simultaneous casualties.
+		patient = next(
+			(k for k, v in routes.items() if v.get(uid, {}).get("pending")),
+			next((k for k, v in routes.items() if uid in v), None),
+		)
+		team = routes.get(patient, context.get("approaches") or {})
+		approach = team.get(uid, {})
 		# Keep the historical inputs for old checkpoints. In new mixed fights the
 		# elite exposes current HP only, including in the low-health indicator.
 		hide_max = inputs >= 40 and "newlyDown" in context and u["side"] != me["side"]
@@ -116,8 +140,8 @@ def encode(
 				float(context.get("newlyDown") == u["id"]),
 				burst.get("Boneshaker", 0) / 3,
 				burst.get("EarPiercingScream", 0) / 3,
-				float(context.get("rescuing") == u["id"]),
-				float(context.get("patient") == u["id"]),
+				float(approach.get("pending", context.get("rescuing") == uid)),
+				float(uid in routes or context.get("patient") == uid),
 				float(bool(approach)),
 				approach.get("distance", 0) / 6,
 				float(approach.get("obstructed", False)),
@@ -128,6 +152,7 @@ def encode(
 				float(approach.get("started", False)),
 				min(2, approach.get("stationary", 0) / 3),
 				float(approach.get("stalled", False)),
+				*(rescue_features(team, uid) if routes else [0.0] * 6),
 			]
 		)
 	indices = options(obs, unit)
@@ -146,6 +171,8 @@ def encode(
 			target["position"]["x"] - me["position"]["x"],
 			target["position"]["z"] - me["position"]["z"],
 		)
+		team = routes.get(c.get("target"), {}) if cure else {}
+		approach = team.get(unit, {})
 		features.append(
 			[float(c["kind"] == k) for k in KINDS]
 			+ [
@@ -170,6 +197,10 @@ def encode(
 				float(ally and harmful and c.get("target") is not None),
 				float(target["id"] == unit),
 				float((c.get("ability") or "").startswith("item:")),
+				*rescue_features(team, unit),
+				float(approach.get("stalled", False)),
+				approach.get("estimate", 0) / 6,
+				float(context.get("newlyDown") == target["id"] and bool(approach)),
 			]
 		)
 		tokens.append(vocabulary.get(s.get("blueprint", c["kind"]), 0))
@@ -187,9 +218,10 @@ class Policy(nn.Module):
 		self.candidate_features = {
 			20: 21,
 			25: 22,
-			35: CANDIDATE_FEATURES,
-			36: CANDIDATE_FEATURES,
-			40: CANDIDATE_FEATURES,
+			35: 28,
+			36: 28,
+			40: 28,
+			51: 28,
 			ENTITY_FEATURES: CANDIDATE_FEATURES,
 		}[inputs]
 		layer = nn.TransformerEncoderLayer(
@@ -280,8 +312,9 @@ def train(args: argparse.Namespace) -> None:
 						raise ValueError(f"Teacher action has {len(matches)} matching candidates")
 					label = matches[0]
 					counts[(obs["scenario"], action["kind"])] += 1
-					approaches = (r.get("context") or {}).get("approaches") or {}
-					stalled = any(a["stalled"] for a in approaches.values())
+					context = r.get("context") or {}
+					teams = context.get("routes", {}).values() or [context.get("approaches") or {}]
+					stalled = any(a["stalled"] for team in teams for a in team.values())
 					item = (
 						row,
 						label,
@@ -355,6 +388,8 @@ def train(args: argparse.Namespace) -> None:
 		"parameters": sum(p.numel() for p in model.parameters()),
 		"seconds": time.monotonic() - started,
 		"train_decisions": len(train_rows),
+		"train_stalled": sum(r[5] for r in train_rows),
+		"validation_stalled": sum(r[5] for r in validation),
 		"validation_decisions": len(validation),
 		"seed_split": "seed % 5 == 0 validation; other input seeds training",
 		"seeds": sorted(seeds),

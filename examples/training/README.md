@@ -232,8 +232,11 @@ with a cure. It ranks available potions and spells by estimated time to
 treatment. It uses the gap to reach, speed, standard action cooldown,
 movement restrictions, a busy caster and whether the elite intersects the
 approach. A fighter can walk during potion cooldown. A witch may need to
-deliver a touch after casting. The estimate is a heuristic and never
-changes the game's path, cooldown or settlement.
+deliver a touch after casting. For a potion user outside reach in a standing
+obstacle group, the estimate includes one extra stationary interval if the
+elite blocks the line and the user is closer to the elite than the patient.
+This accounts for a possible failed approach. The estimate never changes
+the game's path, cooldown or settlement.
 
 The `rescue` settings in `mixed_eye.json` control when to reconsider a
 pending approach. Closing by `progressMeters` (0.2 m) resets the timer.
@@ -241,12 +244,21 @@ That exceeds the small initial movement seen on blocked paths. An empty
 path gets `emptyPathSeconds` (1 s) to refill. A nonempty path gets
 `stationarySeconds` (3 s), one normal decision interval. The teacher checks
 at decisions, so detection may come later. It leaves an action that has
-started or reached range alone. On a stall it assigns another legal cure
-if available and asks the previous rescuer to attack the elite if possible.
-Otherwise it rechecks on the next decision. Episode `tactics.stalls` records
-the actor, patient, distance, time without progress, empty path flag,
-replacement and first subsequent recovery step. A later recovery alone
-does not identify which action caused it.
+started or reached range alone.
+
+The observation groups approaches by patient and actor in `context.routes`.
+Each pending cure has its own timer, including simultaneous orders for the
+same patient and the delivery of an already cast touch. The teacher waits
+while any rescuer is making progress on a downed fighter. On a stall, it
+asks the blocked actor to attack the elite if possible. If another cure is
+needed it selects a legal alternative. When all approaches have failed the
+party keeps fighting. For that casualty the teacher can retry a failed
+actor's route when the approach bearing differs by `retryAngleDegrees`
+(30 degrees) or the elite or patient has moved by `obstacleChangeMeters`
+(1 m) from the recorded failure. Recovery clears that patient's history.
+Episode `tactics.stalls` records the actor, patient, bearing, distance,
+time without progress, empty path flag, replacement and first subsequent
+recovery step. A later recovery alone does not identify which action caused it.
 
 While a rescue is under way another witch can ward herself or take over
 the attack penalty. After
@@ -270,16 +282,32 @@ It observes Haste, the elite's current command target, recent hex counts,
 changes in consciousness, rescue orders and remaining burst spell uses.
 The mixed clone also observes the patient, available approaches, distance,
 obstruction, obstacle group membership, estimated time, current path
-emptiness, approach and action state, time without progress and stall flag.
-It chooses its own commands, including whether to change rescuers.
+emptiness, approach and action state, time without progress, failed routes,
+other pending orders and relative time to treatment. It chooses its own
+commands, including whether to change rescuers.
 The new mixed model omits enemy maximum HP and HP fractions. It receives
 neither the teacher's rush decision nor the encounter name or seed as features.
 The driver takes the first clean decisive fights in seed order, keeping
 wins and losses. Each family has 15 reserve attempts above its quota of
 80 or 120 demonstrations. The driver assembles one `mixed.jsonl`
 and records selected seeds and a checksum in `dataset.json`. The seed modulo
-five split holds out entire fights for imitation accuracy. The trainer samples
-cures at twice their usual weight and decisions during stalls at six times
+five split holds out entire fights for imitation accuracy.
+
+During `train`, `training.aggregationRounds` sets the number of DAgger
+rounds (0 to 2, default configuration 1). The first learner trains on the
+demonstrations unless you supply an existing checkpoint with
+`--rollout-model path/to/policy.pt`. Each round plays the two-fighter
+knockout on the whole synthesis seed pool and the split knockout on its
+own synthesis seeds. The learner acts. The teacher labels the observed
+states with an unconscious ally. Only clean, decisive training fights
+contribute labels. The driver writes each round to `dagger-N.jsonl`
+with teacher orders in `action` and learner orders in `executed`.
+Its JSON manifest records the rollout checkpoint hash, dataset hash,
+corrections and stall counts. Training starts afresh on the combined
+data after each round. Holdout and evaluation seeds supply no training
+labels.
+
+The trainer samples cures at twice their usual weight and decisions during stalls at six times
 their usual weight. The factors multiply. It uses a score margin against harmful
 friendly targets during training. Inference uses the learned scores without
 blocking those targets.

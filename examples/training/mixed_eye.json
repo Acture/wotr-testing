@@ -11,17 +11,20 @@
     "reserve": 15
   },
   "evaluation": {
-    "seed": 71001,
+    "seed": 73001,
     "episodes": 200
   },
   "rescue": {
     "progressMeters": 0.2,
     "emptyPathSeconds": 1,
-    "stationarySeconds": 3
+    "stationarySeconds": 3,
+    "retryAngleDegrees": 30,
+    "obstacleChangeMeters": 1
   },
   "training": {
     "seed": 482,
     "epochs": 48,
+    "aggregationRounds": 1,
     "allyMargin": 5
   },
   "families": [

@@ -11,7 +11,6 @@ namespace WotR.Testing.BattleTests
     {
         public string Focus { get; private set; }
         public string NewlyDown { get; private set; }
-        public string Rescuing => Rescue.Actor;
         public List<RescueStall> Stalls => Rescue.Stalls;
         internal RescuePlan Rescue { get; }
         internal MixedPolicy(RescueSettings settings = null) => Rescue = new RescuePlan(settings ?? new RescueSettings());
@@ -110,23 +109,15 @@ namespace WotR.Testing.BattleTests
             var two = TwoFighters(o);
             var free = two ? EvilEyeBenchmark.Choose(o, id, "eye") : DualWitchEncounter.Choose(o, id, "full");
             if (policy == "free") return free;
-            if (policy == "adaptive" && Rescuing != null)
-            {
-                if (Rescue.Order?.Unit == id) return Rescue.Order;
-                if (Rescuing == id)
-                {
-                    // Leave a progressing cure alone. On handoff, give the old
-                    // rescuer a normal attack so the stale approach can end.
-                    if (Rescue.Order == null) return BattleAction.Wait(id);
-                    return o.Candidates.FirstOrDefault(c => c.Unit == id && c.Kind == BattleActionKind.Attack
-                        && c.Target == "elite" && c.Variant == null) ?? BattleAction.Wait(id);
-                }
-            }
+            // During a rush keep the normal healer priorities, but never
+            // cancel a pending treatment or resend someone down a failed route.
+            var rush = policy == "adaptive" && active.Contains("rush");
+            if (policy == "adaptive" && (!rush || Rescue.Handling)
+                && Rescue.Orders.TryGetValue(id, out var order)) return order;
             // Keep Heroism in a damage race. A low fighter who still has
             // extra attacks is worth an additional healing action.
-            if (policy == "adaptive" && active.Contains("rush"))
+            if (rush)
                 policy = o.Units.Any(u => Fighter(u.Id) && Hasted(u) && Low(u)) ? "sustain" : "hero";
-            if (policy == "adaptive" && Rescue.Order?.Unit == id) return Rescue.Order;
             if (!me.Ready) return policy == "adaptive" ? free : BattleAction.Wait(id);
             var mine = o.Candidates.Where(c => c.Unit == id && !c.IsSwitch && !c.AnyPoint).ToArray();
             var basic = mine.FirstOrDefault(c => c.Kind == BattleActionKind.Attack && c.Target == "elite" && c.Variant == null)
@@ -137,12 +128,13 @@ namespace WotR.Testing.BattleTests
             BattleAction Cure(string who) => Spell("CureSeriousWoundsCast", who) ?? Spell("CureModerateWoundsCast", who)
                 ?? Spell("CureLightWoundsCast", who);
             var adapt = policy == "adaptive";
+            var baselineRescue = !adapt && (!rush || !Rescue.Handling);
             var fighters = o.Units.Where(u => Fighter(u.Id)).OrderBy(u => u.HitPoints).ToArray();
             var patient = fighters.FirstOrDefault(u => u.LifeState != "Dead") ?? fighters.First();
             var rescue = !patient.Conscious && patient.LifeState != "Dead";
             if (Fighter(id))
             {
-                if (!adapt && rescue && Cure(patient.Id) is BattleAction aid) return aid;
+                if (baselineRescue && rescue && Cure(patient.Id) is BattleAction aid) return aid;
                 if (Low(me) && (Spell("PotionOfCureSeriousWounds", null) ?? Spell("PotionOfCureModerateWounds", null)) is BattleAction potion)
                     return potion;
                 return adapt ? free : basic;
@@ -157,7 +149,7 @@ namespace WotR.Testing.BattleTests
                 if (!o.Unit("elite").Buffs.Any(b => b.Name == "WitchHexEvilEyeAttackBuff")
                     && Spell("EvilEyeAttackAbility") is BattleAction cover) return cover;
             }
-            if (!adapt && rescue && healer && Cure(patient.Id) is BattleAction save) return save;
+            if (baselineRescue && rescue && healer && Cure(patient.Id) is BattleAction save) return save;
             // Reserve the refresh and the short wait just before it. The guard
             // can interrupt for a rescue, but a conscious fighter has potions.
             if (adapt && fighters.Any(u => u.Conscious)
@@ -207,8 +199,7 @@ namespace WotR.Testing.BattleTests
             foreach (var action in chosen.Where(c => c.Kind == BattleActionKind.UseAbility))
             {
                 var slot = o.Unit(action.Unit).Slots.Single(s => s.Id == action.Ability);
-                if (action.Target != null && Fighter(action.Target) && !o.Unit(action.Target).Conscious
-                    && action.Ability.Contains("Cure"))
+                if (action.Target != null && o.Unit(action.Target).Side == "party" && action.Ability.Contains("Cure"))
                 {
                     Rescue.Record(o, action);
                 }

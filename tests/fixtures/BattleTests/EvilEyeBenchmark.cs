@@ -252,7 +252,8 @@ namespace WotR.Testing.BattleTests
             var first = Setting("WOTR_EYE_SEED", 4101);
             var controlled = policy != "game-ai";
             using var episodes = new StreamWriter(Path.Combine(destination, policy + ".episodes.jsonl"), false, new UTF8Encoding(false)) { AutoFlush = true };
-            using var demos = compact || policy != teacherPolicy || Setting("WOTR_EYE_NO_DEMOS", 0) != 0 ? null :
+            var annotate = mix != null && policy == "bc" && Setting("WOTR_EYE_ANNOTATE", 0) != 0;
+            using var demos = compact || (!annotate && policy != teacherPolicy) || Setting("WOTR_EYE_NO_DEMOS", 0) != 0 ? null :
                 new StreamWriter(Path.Combine(destination, policy + ".demonstrations.jsonl"), false, new UTF8Encoding(false)) { AutoFlush = true };
             using var socket = policy == "bc" ? new TcpClient("127.0.0.1", Setting("WOTR_BC_PORT", 18942)) : null;
             using var input = socket == null ? null : new StreamReader(socket.GetStream(), Encoding.UTF8);
@@ -321,8 +322,7 @@ namespace WotR.Testing.BattleTests
                                 }
                                 tactics?.Observe(o, battle, coverage.ConsecutiveShort, defense.ConsecutiveShort, coverage.Applications, defense.Applications);
                                 var context = tactics == null ? null : new { tactics.Focus, tactics.ShortArmor, tactics.ShortAttack,
-                                    tactics.MissedArmor, tactics.MissedAttack, tactics.NewlyDown, tactics.Rescuing,
-                                    tactics.Rescue.Patient, tactics.Rescue.Approaches };
+                                    tactics.MissedArmor, tactics.MissedAttack, tactics.NewlyDown, tactics.Rescue.Routes };
                                 var teacher = o.Commandable.Select(id => choose(o, id, teacherPolicy)).ToArray();
                                 BattleAction[] chosen;
                                 if (policy == "bc")
@@ -341,7 +341,11 @@ namespace WotR.Testing.BattleTests
                                 tactics?.Record(o, chosen);
                                 fall?.Record(chosen);
                                 var result = env.Step(chosen);
-                                if (demos != null) rows.Add(JsonSerializer.Serialize(new { schema = 1, policy, seed, step = steps, observation = o, context, action = chosen, decision = result.Decision }, Json));
+                                if (demos != null && (!annotate ||
+                                    tactics.Rescue.Routes.Keys.Any(id => o.Unit(id).LifeState == "Unconscious")))
+                                    rows.Add(JsonSerializer.Serialize(new { schema = 1, policy = teacherPolicy, seed,
+                                        step = steps, observation = o, context, action = teacher,
+                                        executed = annotate ? chosen : null, decision = result.Decision }, Json));
                                 steps++;
                                 o = result.Observation;
                                 tactics?.Rescue.AfterStep(o);

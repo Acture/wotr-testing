@@ -9,6 +9,8 @@ using System.Text.Json.Serialization;
 using Kingmaker;
 using Kingmaker.EntitySystem.Stats;
 using Kingmaker.PubSubSystem;
+using Kingmaker.RuleSystem;
+using Kingmaker.RuleSystem.Rules;
 using Kingmaker.UnitLogic.Buffs;
 using WotR.Testing.Offline;
 using Xunit;
@@ -113,7 +115,7 @@ namespace WotR.Testing.BattleTests
                 .OrderBy(c => o.Unit(c.Target).HitPoints).ThenBy(c => c.Target, StringComparer.Ordinal).FirstOrDefault() ?? wait;
         }
 
-        private sealed class Coverage : IUnitBuffHandler
+        private sealed class Coverage : IUnitBuffHandler, IGlobalRulebookHandler<RuleSavingThrow>
         {
             private readonly Kingmaker.EntitySystem.Entities.UnitEntityData target;
             private readonly string name;
@@ -124,14 +126,28 @@ namespace WotR.Testing.BattleTests
             }
             internal double Seconds;
             internal int Applications;
+            internal int ShortApplications;
+            internal int Saves;
+            internal int Passed;
             internal int ConsecutiveShort;
             private double? since;
             private static double Now => Game.Instance.Player.GameTime.TotalSeconds;
+            public void OnEventAboutToTrigger(RuleSavingThrow e) { }
+            public void OnEventDidTrigger(RuleSavingThrow e)
+            {
+                if (e.Initiator != target || e.Type != SavingThrowType.Will) return;
+                var ability = e.Reason?.Context?.SourceAbility ?? e.Reason?.Ability?.Blueprint;
+                if (ability?.name != (name == ArmorHex ? "WitchHexEvilEyeACAbility" : "WitchHexEvilEyeAttackAbility")) return;
+                Saves++;
+                if (e.Success) Passed++;
+            }
             public void HandleBuffDidAdded(Buff buff)
             {
                 if (buff.Owner.Unit != target || buff.Blueprint.name != name) return;
                 Applications++;
-                ConsecutiveShort = buff.EndTime.TotalSeconds - Now <= 6.01 ? ConsecutiveShort + 1 : 0;
+                var shortEffect = buff.EndTime.TotalSeconds - Now <= 6.01;
+                if (shortEffect) ShortApplications++;
+                ConsecutiveShort = shortEffect ? ConsecutiveShort + 1 : 0;
                 since ??= Now;
             }
             public void HandleBuffDidRemoved(Buff buff)
@@ -268,7 +284,7 @@ namespace WotR.Testing.BattleTests
                         try { mix.Prepare(battle); }
                         catch (RuleSettlementException e) { error = "Opening: " + e; }
                     }
-                    var tactics = mix == null ? null : new MixedPolicy(mix.TwoFighters);
+                    var tactics = mix == null ? null : new MixedPolicy();
                     if (tactics != null) choose = tactics.Choose;
                     if (index == 0) File.WriteAllText(Path.Combine(destination, policy + ".initial.txt"), battle.Observe().ToString());
                     var initial = TeacherBenchmark.Resources(battle);
@@ -348,6 +364,9 @@ namespace WotR.Testing.BattleTests
                         consumed, hpLost, acted = acts.Counts, witchActed = witch.Counts, guardActed = guard?.Counts, byAi = acts.ByAi,
                         attackApplications = defense.Applications, attackSeconds = protectedTime, attackCoverage = duration > 0 ? protectedTime / duration : 0,
                         eyeApplications = coverage.Applications,
+                        eyeShort = coverage.ShortApplications, attackShort = defense.ShortApplications,
+                        eyeSaves = coverage.Saves, eyePassed = coverage.Passed,
+                        attackSaves = defense.Saves, attackPassed = defense.Passed,
                         eyeSeconds = covered, eyeCoverage = duration > 0 ? covered / duration : 0, agreement, comparisons,
                         draw = winner == "draw", tactics, demonstrations = valid ? rows.Count : 0 }, Json));
                     if (valid) foreach (var row in rows) demos.WriteLine(row);

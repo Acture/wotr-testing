@@ -18,6 +18,7 @@ namespace WotR.Testing.BattleTests
         public int Haste { get; set; }
         public int EnemyHaste { get; set; }
         public bool SpellResistance19 { get; set; }
+        public int FastHealing { get; set; } = 2;
         public bool TwoFighters { get; set; }
         public float WitchX { get; set; }
         public float WitchZ { get; set; }

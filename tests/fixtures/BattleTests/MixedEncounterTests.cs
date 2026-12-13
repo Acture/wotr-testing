@@ -19,7 +19,7 @@ namespace WotR.Testing.BattleTests
 
         private static BattleEnvironment Start(MixedEncounter mix)
         {
-            var env = BattleEnvironment.Start(mix.Scenario(), 61001, new BattleEnvironmentOptions
+            var env = BattleEnvironment.Start(mix.Scenario(), 62799, new BattleEnvironmentOptions
                 { IncludeUnitPaths = false, DecisionInterval = TimeSpan.FromSeconds(3) });
             mix.Prepare(env.Battle);
             return env;
@@ -31,9 +31,12 @@ namespace WotR.Testing.BattleTests
         public void PartyHasEightLevelsAndFullResources(bool two)
         {
             game.RequireGame();
-            using var env = Start(Opening(0, two));
+            var setup = Opening(0, two);
+            if (two) setup.FastHealing = 5;
+            using var env = Start(setup);
             var o = env.Observe();
-            var p = new MixedPolicy(two);
+            var p = new MixedPolicy();
+            Assert.Contains(o.Unit("elite").Buffs, b => b.Name == "FastHealing" + setup.FastHealing);
             Assert.All(env.Battle.Side("party"), u => Assert.Equal(8, u.Descriptor.Progression.CharacterLevel));
             foreach (var u in o.Units.Where(u => u.Side == "party"))
             {
@@ -44,9 +47,48 @@ namespace WotR.Testing.BattleTests
             Assert.EndsWith("EvilEyeACAbility", p.Choose(o, "witch", "adaptive").Ability);
             if (!two) Assert.EndsWith("EvilEyeAttackAbility", p.Choose(o, "guard", "adaptive").Ability);
             p.Observe(o, env.Battle, 2, 0, 2, 0);
-            Assert.EndsWith(":Heroism", p.Choose(o, "witch", "adaptive").Ability);
+            Assert.EndsWith("EvilEyeACAbility", p.Choose(o, "witch", "adaptive").Ability);
             foreach (var arm in new[] { "burst", "hero", "sustain", "basic" })
                 Assert.DoesNotContain("EvilEye", p.Choose(o, "witch", arm).Ability ?? "");
+        }
+
+        [Fact]
+        public void LowFighterDrinksWhileBothWitchesKeepTheirAssignments()
+        {
+            game.RequireGame();
+            using var env = Start(Opening(74));
+            var o = env.Observe();
+            var p = new MixedPolicy();
+            p.Observe(o, env.Battle, 2, 2, 2, 2);
+            Assert.Equal(26, o.Unit("fighter").HitPoints);
+            Assert.Equal(BattleActionKind.Wait, p.Choose(o, "fighter", "free").Kind);
+            Assert.EndsWith("EvilEyeACAbility", p.Choose(o, "witch", "adaptive").Ability);
+            Assert.EndsWith("EvilEyeAttackAbility", p.Choose(o, "guard", "adaptive").Ability);
+            Assert.StartsWith("item:", p.Choose(o, "fighter", "adaptive").Ability);
+        }
+
+        [Theory]
+        [InlineData(74, 0)]
+        [InlineData(74, 15)]
+        [InlineData(101, 15)]
+        public void SmallEliteAndWoundedFrontLineFavorDirectSpells(int damage, int haste)
+        {
+            game.RequireGame();
+            var setup = Opening(damage);
+            setup.Hp = 75;
+            setup.Haste = haste;
+            using var env = Start(setup);
+            var o = env.Observe();
+            var p = new MixedPolicy();
+            p.Observe(o, env.Battle, 0, 0, 0, 0);
+            Assert.Contains("rush", p.Triggers.Keys);
+            var witch = p.Choose(o, "witch", "adaptive");
+            var boost = haste > 0 && damage < 100;
+            Assert.EndsWith(boost ? ":Heroism" : ":Boneshaker", witch.Ability);
+            Assert.Equal(boost ? "fighter" : "elite", witch.Target);
+            var guard = p.Choose(o, "guard", "adaptive");
+            Assert.EndsWith(damage > 100 ? "CureSeriousWoundsCast" : ":Boneshaker", guard.Ability);
+            Assert.Equal(damage > 100 ? "fighter" : "elite", guard.Target);
         }
 
         [Fact]
@@ -55,7 +97,7 @@ namespace WotR.Testing.BattleTests
             game.RequireGame();
             using var env = Start(Opening(101));
             var o = env.Observe();
-            var p = new MixedPolicy(false);
+            var p = new MixedPolicy();
             p.Observe(o, env.Battle, 0, 0, 0, 0);
             Assert.False(o.Unit("fighter").Conscious);
             Assert.Equal(-1, o.Unit("fighter").HitPoints);
@@ -74,18 +116,6 @@ namespace WotR.Testing.BattleTests
                 o = env.Step(o.Commandable.Select(id => p.Choose(o, id, "adaptive"))).Observation;
             Assert.True(o.Unit("fighter").Conscious);
             Assert.True(o.Unit("guard").SpellSlots["WitchSpellbook:4"] < 3);
-        }
-
-        [Fact]
-        public void LowHealthUsesARealQuickSlot()
-        {
-            game.RequireGame();
-            using var env = Start(Opening(74));
-            var o = env.Observe();
-            var p = new MixedPolicy(false);
-            Assert.Equal(26, o.Unit("fighter").HitPoints);
-            Assert.StartsWith("item:", p.Choose(o, "fighter", "adaptive").Ability);
-            Assert.Equal(BattleActionKind.Wait, p.Choose(o, "fighter", "free").Kind);
         }
     }
 }

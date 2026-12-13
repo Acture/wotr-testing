@@ -6,6 +6,9 @@
   [the mixed training example](examples/training/README.md#mixed-evil-eye-training).
   It prepares daily spells, keeps potions available, exercises emergency
   decisions and reports paired outcomes, resource use and harmful ally targets.
+  The mixed teacher reserves actions for refreshing both hexes in longer
+  fights and switches to direct spells against a smaller elite under pressure.
+  Reports separate casts, successful Will saves and one-round applications.
   The clone service also accepts the earlier single- and dual-witch weights.
 - The Evil Eye benchmark now defaults to a tougher elite and two temporarily
   hasted fighters. It pairs the improved teacher with hex-banned, Divine Zap

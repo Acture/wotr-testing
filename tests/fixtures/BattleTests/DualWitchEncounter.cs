@@ -11,6 +11,7 @@ namespace WotR.Testing.BattleTests
         private const string WitchClass = "1b9873f1e7bfe5449bc84d03e9c8e3cc";
         private const string LightCrossbow = "511c97c1ea111444aa186b1a58496664";
         private const string FastHealing2 = "7ada82367e07da04f9421fa8d2818945";
+        private const string FastHealing5 = "37a5e51e9e3a23049a77ba70b4e7b2d2";
 
         internal static BattleScenario Scenario(int armor = 27, int hp = 53, int strength = 20, MixedEncounter mix = null)
         {
@@ -50,7 +51,12 @@ namespace WotR.Testing.BattleTests
             var enemy = s.Unit("elite", "enemies", Guids.Cultist).WithBaseStat(StatType.AC, armor)
                 .WithBaseStat(StatType.HitPoints, hp).WithBaseStat(StatType.Strength, strength)
                 .WithBaseStat(StatType.SaveWill, mix?.Will ?? 30).WithBaseStat(StatType.SaveFortitude, 20)
-                .At(52, 40, -68).WithFact(FastHealing2);
+                .At(52, 40, -68).WithFact((mix?.FastHealing ?? 2) switch
+                {
+                    2 => FastHealing2,
+                    5 => FastHealing5,
+                    _ => throw new ArgumentOutOfRangeException(nameof(MixedEncounter.FastHealing)),
+                });
             var enemyHaste = mix?.EnemyHaste ?? 18;
             if (enemyHaste > 0) enemy.WithBuff(EvilEyeBenchmark.Haste, enemyHaste);
             if (mix?.SpellResistance19 == true) enemy.WithFact("dcdd4bfe06782d040a577bc917f36cd3");

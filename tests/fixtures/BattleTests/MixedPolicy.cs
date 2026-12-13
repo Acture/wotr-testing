@@ -23,13 +23,23 @@ namespace WotR.Testing.BattleTests
         private readonly HashSet<string> active = new();
         private readonly Dictionary<string, (bool Armor, int Before)> pending = new();
         private int armorCount, attackCount;
-        private readonly bool two;
-
-        internal MixedPolicy(bool two) => this.two = two;
 
         private static bool Low(BattleUnitObservation u) => u.Conscious && u.HitPoints * 100 <= 35 * u.MaxHitPoints;
         private static bool Fighter(string id) => id is "fighter" or "fighter2";
         private static bool Buffed(BattleUnitObservation u) => u.Buffs.Any(b => b.Name == "HeroismBuff");
+        private static bool Hasted(BattleUnitObservation u) => u.Buffs.Any(b => b.Name == "HasteBuff");
+        private static bool TwoFighters(BattleObservation o) => o.Units.Any(u => u.Id == "fighter2");
+        private static bool Hurt(BattleUnitObservation u) => u.HitPoints * 4 <= 3 * u.MaxHitPoints;
+
+        // Two casters can race a small health pool when the only frontliner
+        // is hurt or lacks Haste. Keep pressing a wounded target after a cure.
+        private static bool Rush(BattleObservation o)
+        {
+            var fighter = o.Unit("fighter");
+            var elite = o.Unit("elite");
+            return !TwoFighters(o) && elite.MaxHitPoints <= fighter.MaxHitPoints
+                && (!fighter.Conscious || Hurt(fighter) || !Hasted(fighter) || elite.HitPoints < elite.MaxHitPoints);
+        }
 
         internal void Observe(BattleObservation o, OfflineBattle battle, int armor, int attack, int acTotal, int attackTotal)
         {
@@ -60,14 +70,18 @@ namespace WotR.Testing.BattleTests
             Track("short", armor >= 2 || attack >= 2);
             Track("miss", MissedArmor >= 2 || MissedAttack >= 2);
             Track("focus", Focus is "witch" or "guard");
-            Track("pressure", o.Units.Any(u => Fighter(u.Id) && u.HitPoints * 4 <= 3 * u.MaxHitPoints));
+            Track("rush", Rush(o));
+            Track("pressure", o.Units.Any(u => Fighter(u.Id) && Hurt(u)));
         }
 
         internal BattleAction Choose(BattleObservation o, string id, string policy)
         {
             var me = o.Unit(id);
+            var two = TwoFighters(o);
             var free = two ? EvilEyeBenchmark.Choose(o, id, "eye") : DualWitchEncounter.Choose(o, id, "full");
             if (policy == "free") return free;
+            // Heroism is worth a cast when a revived fighter still has extra attacks.
+            if (policy == "adaptive" && Rush(o)) policy = Hasted(o.Unit("fighter")) ? "hero" : "burst";
             if (!me.Ready) return policy == "adaptive" ? free : BattleAction.Wait(id);
             var mine = o.Candidates.Where(c => c.Unit == id && !c.IsSwitch && !c.AnyPoint).ToArray();
             var basic = mine.FirstOrDefault(c => c.Kind == BattleActionKind.Attack && c.Target == "elite" && c.Variant == null)
@@ -91,23 +105,30 @@ namespace WotR.Testing.BattleTests
 
             var healer = two || id == "guard" || !o.Unit("guard").Conscious;
             if (rescue && healer && Cure(patient.Id) is BattleAction save) return save;
+            // Reserve the refresh and the short wait just before it. The guard
+            // can interrupt for a rescue, but a conscious fighter has potions.
+            if (adapt && fighters.Any(u => u.Conscious)
+                && (free.Kind == BattleActionKind.Wait || free.Ability?.Contains("EvilEye") == true))
+                return free;
             if (Focus == id && me.TemporaryHitPoints == 0 && Spell("FalseLifeGreater", null) is BattleAction protect)
                 return protect;
             if (Low(patient) && healer && (adapt || policy == "sustain") && Cure(patient.Id) is BattleAction heal)
                 return heal;
             var ally = fighters.FirstOrDefault(u => u.Conscious && !Buffed(u));
-            var missed = (id == "witch" ? MissedArmor : MissedAttack) >= 2;
-            var shortRun = (id == "witch" ? ShortArmor : ShortAttack) >= 2;
-            // Once the front line takes a quarter of its health in damage, spend the
-            // long failed-save window supporting it instead of chipping with a cantrip.
-            var window = active.Contains("pressure") && free.Ability?.EndsWith(":DivineZap", StringComparison.Ordinal) == true;
-            // Avoid both witches committing a slot to the same ally on one decision.
-            if (ally != null && (id == "witch" || !o.Unit("witch").Conscious)
-                && (adapt ? missed || shortRun || window : policy != "burst")
+            // Buff early in a long window. Only one witch commits a slot.
+            if (ally != null && (id == "witch" || !o.Unit("witch").Conscious) && policy != "burst"
                 && Spell(":Heroism", ally.Id) is BattleAction boost) return boost;
-            if (adapt && shortRun && id == "guard" && Spell(":Boneshaker") is BattleAction strike)
-                return strike;
-            if (adapt && !missed && !window && fighters.Any(u => u.Conscious)) return free;
+            // A lone witch can protect both fighters once the AC penalty has
+            // a full round to spare. Never queue this over a pending refresh.
+            if (adapt && two && fighters.Any(u => u.Conscious))
+            {
+                var elite = o.Unit("elite");
+                if (elite.Buffs.Any(b => b.Name == "WitchHexEvilEyeACBuff" && b.Remaining?.TotalSeconds > 6.5)
+                    && !elite.Buffs.Any(b => b.Name == "WitchHexEvilEyeAttackBuff")
+                    && Spell("EvilEyeAttackAbility") is BattleAction weaken)
+                    return weaken;
+            }
+            if (adapt && !fighters.Any(Hurt) && fighters.Any(u => u.Conscious)) return free;
             return Spell(":Boneshaker") ?? Spell(":EarPiercingScream") ?? Spell("HideousLaughterTiefling")
                 ?? Spell(":DivineZap") ?? basic;
         }
@@ -136,6 +157,7 @@ namespace WotR.Testing.BattleTests
                         "short" => slot.Blueprint is "Heroism" or "Boneshaker",
                         "miss" => slot.Blueprint is "Heroism" or "Boneshaker" or "EarPiercingScream",
                         "focus" => Focus == action.Unit && slot.Blueprint == "FalseLifeGreater",
+                        "rush" => slot.Blueprint is "Boneshaker" or "EarPiercingScream",
                         "pressure" => slot.Blueprint is "Heroism" or "Boneshaker" or "EarPiercingScream",
                         _ => false,
                     };

@@ -23,6 +23,15 @@ def episode(seed, win=True, **updates):
 		truncated=False,
 		cleanupFailed=False,
 		draw=False,
+		acted={},
+		eyeApplications=0,
+		attackApplications=0,
+		eyeShort=0,
+		attackShort=0,
+		eyeSaves=0,
+		eyePassed=0,
+		attackSaves=0,
+		attackPassed=0,
 		consumed={"witch/spell/book:2": 3, "fighter/item/potion": 1},
 		tactics=dict(
 			triggers={"low": 2},
@@ -107,3 +116,20 @@ class MixedTests(unittest.TestCase):
 		self.assertEqual(stats["triggers"]["low"]["onsets"], 4)
 		self.assertEqual(stats["triggers"]["low"]["reacted"]["wins"], 1)
 		self.assertIsNone(stats["triggers"]["down"]["reacted"]["wilson95"])
+
+	def test_casts_and_one_round_applications_have_different_denominators(self):
+		casts = {"UnitUseAbility:WitchHexEvilEyeACAbility": 4}
+		rows = [
+			episode(1, acted=casts, eyeApplications=3, eyeShort=2, eyeSaves=4, eyePassed=3),
+			episode(2, False),
+			episode(3, acted=casts, eyeApplications=4, eyeShort=1, truncated=True),
+		]
+		hexes = mixed_summary.summarize(rows)["hexes"]
+		self.assertEqual(hexes["AC"]["per_fight"], 2)
+		self.assertEqual(hexes["AC"]["short_fraction"], 2 / 3)
+		self.assertEqual(hexes["AC"]["save_fraction"], 3 / 4)
+		self.assertIsNone(hexes["Attack"]["save_fraction"])
+		self.assertEqual(hexes["Attack"]["per_fight"], 0)
+		self.assertIsNone(hexes["Attack"]["short_fraction"])
+		del rows[0]["eyeShort"]
+		self.assertIsNone(mixed_summary.summarize(rows)["hexes"]["AC"]["short_fraction"])

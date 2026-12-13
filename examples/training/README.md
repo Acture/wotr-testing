@@ -173,14 +173,14 @@ including the dataset and weights, out of Git and public artifacts.
 The fighter preset gains three fighter levels and keeps its three quick-slot
 potions. Each witch gets eight witch levels and prepares her daily slots from
 the game's witch list. The choices include cures, Ear-Piercing Scream,
-Boneshaker, Heroism and Greater False Life. The elite has Fast Healing 2 and
-temporary Haste. Regular encounters also use the game's Spell Resistance 19
-feature. Racial modifiers can vary by seed.
+Boneshaker, Heroism and Greater False Life. The elite has temporary Haste
+and Fast Healing 2 (5 against two fighters). Regular encounters also use
+the game's Spell Resistance 19 feature. Racial modifiers can vary by seed.
 
 | Family | Party and opening | Share of demonstrations |
 | --- | --- | ---: |
 | `split` | One hasted fighter, one witch reducing AC and one reducing attacks | 25% |
-| `twins` | Two hasted fighters and one witch reducing AC | 25% |
+| `twins` | Two hasted fighters and one witch prioritizing the AC penalty | 25% |
 | `rescue` | Split roles, fighter knocked unconscious at combat entry | 25% |
 | `ambush` | Split roles, unhasted fighter at low health and the AC witch near the elite | 25% |
 
@@ -193,14 +193,24 @@ consciousness, command availability, healing, and getting up.
 ### Decisions and measurements
 
 `free` reuses the old `full` or `eye` script. `basic` requests ordinary attacks.
-`adaptive` starts with the free tactics. At a decision where the actor can
-act it can heal a fallen fighter, drink or administer a potion, use cures at
-35% HP or below, or protect a targeted witch with Greater False Life. After
-two consecutive one-round applications of a hex, or two commands returning
-to ready without applying it, the witches can switch to Heroism or direct
-damage. A successful save still applies the hex for one round. The teacher
-tracks short applications separately from missed commands. Once a fighter
-falls to 75% HP or below, the witches can spend a long hex window on spells.
+`adaptive` decides from the current party, HP, buffs, elite target and
+available commands. With one fighter against an elite whose maximum HP
+does not exceed the fighter's, it prioritizes direct spells while the
+fighter is unconscious, at or below 75% HP, lacks Haste, or the elite is
+wounded. A fighter who still has Haste can benefit from Heroism after
+revival. This gives the `hero` priorities with Haste and `burst` without it.
+The test runs again at each decision. In the emergency openings, the
+teacher and the corresponding no-Eye script can make identical decisions.
+
+Otherwise the AC witch and attack witch each reserve their refresh and
+the wait immediately before it. Fighters drink potions at or below 35% HP.
+The attack witch prioritizes reviving a fallen fighter. The AC witch can
+rescue if she is the only witch standing. Between refreshes a targeted
+witch can use Greater False Life, the healer can cure a low-HP fighter,
+and the AC witch can cast Heroism early. With two fighters the lone witch
+also casts the attack penalty if it is missing and the AC penalty has more
+than 6.5 seconds left. At or below 75% fighter HP the witches can spend
+spare actions on damage spells.
 
 The three controls skip Evil Eye. All can rescue, drink potions, protect
 themselves and spend slots on damage. `hero` adds Heroism, `sustain` also
@@ -211,9 +221,9 @@ preparations, movement and timings may do better.
 All arms retain ability slots, use the same three-second decision interval
 and omit path queries to units. The clone scores the available discrete
 commands with the same switches and arbitrary ground points excluded as below.
-It observes the elite's current command target and the recent hex counts.
-The driver collects the first 50 clean decisive demonstrations per family
-from 65 attempts, keeping wins and losses. It assembles one `mixed.jsonl`
+It observes Haste, the elite's current command target and recent hex counts.
+The driver collects the first 100 clean decisive demonstrations per family
+from 120 attempts, keeping wins and losses. It assembles one `mixed.jsonl`
 and records selected seeds and a checksum in `dataset.json`. The seed modulo
 five split holds out entire fights for imitation accuracy. The trainer samples
 cures at twice their usual weight and uses a score margin against harmful
@@ -227,6 +237,11 @@ differences use the common decisive seeds and subtract simultaneous 97.5%
 Wilson bounds for the two discordant outcomes (Bonferroni 95% interval).
 Actions can change later dice rolls. Errors, truncations, dirty cleanups and
 draws are separate. Failed shards or missing seeds stop the driver.
+
+For each hex, `results.json` reports executed casts per decisive fight,
+successful Will saves per roll and one-round applications per application.
+The latter uses the initial buff duration (up to 6.01 seconds). A missing
+denominator yields `null`. A successful save still applies the hex for one round.
 
 Each episode records resource deltas, acted commands, trigger onsets and
 response choices. Response win rates condition on a choice and do not measure

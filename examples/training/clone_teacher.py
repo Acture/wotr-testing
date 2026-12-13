@@ -21,7 +21,7 @@ import torch
 from torch import nn
 
 KINDS = ["Wait", "Attack", "UseAbility", "Move", "MoveTo", "EndTurn", "Delay"]
-ENTITY_FEATURES = 35
+ENTITY_FEATURES = 36
 CANDIDATE_FEATURES = 28
 HARMFUL_ALLY = 25
 
@@ -94,6 +94,7 @@ def encode(obs: dict, unit: str, vocabulary: dict[str, int], context: dict | Non
 				float(context.get("shortAttack", 0) >= 2),
 				float(context.get("missedArmor", 0) >= 2),
 				float(context.get("missedAttack", 0) >= 2),
+				float(any(b["name"] == "HasteBuff" for b in u["buffs"])),
 			]
 		)
 	indices = options(obs, unit)
@@ -148,9 +149,14 @@ class Policy(nn.Module):
 		self, vocabulary_size: int, width: int = 48, *, inputs: int = ENTITY_FEATURES
 	) -> None:
 		super().__init__()
-		# Older checkpoints use the same feature order up to the new role and attack fields.
+		# New entity features are appended so existing checkpoints can read their prefix.
 		self.entity = nn.Linear(inputs, width)
-		self.candidate_features = {20: 21, 25: 22, ENTITY_FEATURES: CANDIDATE_FEATURES}[inputs]
+		self.candidate_features = {
+			20: 21,
+			25: 22,
+			35: CANDIDATE_FEATURES,
+			ENTITY_FEATURES: CANDIDATE_FEATURES,
+		}[inputs]
 		layer = nn.TransformerEncoderLayer(
 			width, 4, width * 2, dropout=0, batch_first=True, norm_first=True
 		)

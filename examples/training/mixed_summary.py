@@ -5,7 +5,7 @@ from math import sqrt
 
 from teacher_summary import wilson
 
-TRIGGERS = ("down", "low", "short", "miss", "focus", "pressure")
+TRIGGERS = ("down", "low", "short", "miss", "focus", "pressure", "rush")
 
 
 def decisive(row):
@@ -70,6 +70,11 @@ def paired(left, right):
 
 def summarize(rows):
 	valid = [r for r in rows if decisive(r)]
+
+	# Older fixtures measured coverage without counting short applications or saves.
+	def count(key):
+		return sum(r[key] for r in valid) if all(key in r for r in valid) else None
+
 	result = wins(valid)
 	result.update(
 		attempts=len(rows),
@@ -85,6 +90,24 @@ def summarize(rows):
 	for kind in ("spell", "item"):
 		total = sum(v for r in valid for k, v in r["consumed"].items() if f"/{kind}/" in k)
 		result[kind] = dict(total=total, per_fight=total / len(valid) if valid else None)
+	result["hexes"] = {}
+	for variant, field in (("AC", "eye"), ("Attack", "attack")):
+		command = f"UnitUseAbility:WitchHexEvilEye{variant}Ability"
+		casts = sum(r["acted"].get(command, 0) for r in valid)
+		applied = sum(r[field + "Applications"] for r in valid)
+		short = count(field + "Short")
+		saves = count(field + "Saves")
+		passed = count(field + "Passed")
+		result["hexes"][variant] = dict(
+			casts=casts,
+			per_fight=casts / len(valid) if valid else None,
+			applied=applied,
+			short=short,
+			short_fraction=short / applied if applied and short is not None else None,
+			saves=saves,
+			passed=passed,
+			save_fraction=passed / saves if saves and passed is not None else None,
+		)
 	for kind in ("harmfulAlly", "harmfulDown", "fatigue"):
 		# Include even rejected/failed trajectories in the safety audit.
 		result[kind] = dict(

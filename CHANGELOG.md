@@ -8,6 +8,9 @@
   decisions and reports paired outcomes, resource use and harmful ally targets.
   The teacher weighs current HP against remaining spells under pressure.
   Seeded mid-fight knockouts test rescue and returning to hex maintenance.
+  A witch takes priority when the nearer fighter risks getting stuck on
+  the way to administer a potion. Reports time the healing separately
+  from the cure command and the first observation of recovery.
   Four openings vary enemy HP and opening damage independently. Reports
   separate response times, recovery, coverage, casts, successful Will saves
   and one-round applications.

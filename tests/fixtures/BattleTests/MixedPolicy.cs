@@ -69,6 +69,17 @@ namespace WotR.Testing.BattleTests
             if (Rescuing != null && !o.Unit(Rescuing).Ready && o.Unit(Rescuing).Commandable
                 && o.Unit(patientId).LifeState == "Unconscious") return;
             Rescuing = null;
+            // The nearer fighter can stall outside potion reach when the elite
+            // blocks the approach. Keep that fighter engaged if a witch can heal.
+            var elite = o.Unit("elite").Position;
+            float DistanceSquared(string id)
+            {
+                var p = o.Unit(id).Position;
+                var x = p.X - elite.X;
+                var z = p.Z - elite.Z;
+                return x * x + z * z;
+            }
+
             // A new casualty warrants replacing one in-flight order. Otherwise
             // wait for a ready rescuer. A fighter can administer a potion too.
             firstAid = o.Candidates.Where(c => c.Target != null && Fighter(c.Target)
@@ -76,6 +87,7 @@ namespace WotR.Testing.BattleTests
                     && (c.Target == NewlyDown || o.Unit(c.Unit).Ready)
                     && !c.IsSwitch && c.Kind == BattleActionKind.UseAbility && c.Ability.Contains("Cure"))
                 .OrderByDescending(c => c.Target == NewlyDown)
+                .ThenBy(c => Fighter(c.Unit) && DistanceSquared(c.Unit) < DistanceSquared(c.Target))
                 .ThenByDescending(c => o.Unit(c.Unit).Ready)
                 .ThenByDescending(c => c.Unit == "guard")
                 .ThenByDescending(c => Fighter(c.Unit))

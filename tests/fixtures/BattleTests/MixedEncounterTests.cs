@@ -105,7 +105,39 @@ namespace WotR.Testing.BattleTests
             setup.Hp = 144;
             setup.FallMinSeconds = 9;
             setup.FallMaxSeconds = 15;
-            using var env = Start(setup, 63501);
+            var fall = RunToRecovery(setup, 63501);
+            Assert.True(fall.DownAt >= fall.CombatAt + fall.Delay);
+            Assert.Equal(-1, fall.HpAfter);
+            Assert.True(fall.Response >= 0 && fall.CureAct >= fall.Response);
+            Assert.True(fall.Recovered >= fall.CureAct);
+            Assert.Equal(3, fall.EyeBefore);
+        }
+
+        [Theory]
+        [InlineData(68009, "fighter2", "witch")]
+        [InlineData(68010, "fighter2", "witch")]
+        [InlineData(68002, "fighter", "fighter2")]
+        public void TheNearerFighterHoldsTheLineWhileTheOtherRescuerHeals(int seed, string patient, string rescuer)
+        {
+            game.RequireGame();
+            var setup = new MixedEncounter
+            {
+                Name = "blocked-approach", TwoFighters = true, Armor = 33, Hp = 140, Strength = 22, Will = 5,
+                Haste = 25, EnemyHaste = 20, WitchX = 44, WitchZ = -68, FastHealing = 5,
+                SpellResistance19 = true, FallMinSeconds = 9, FallMaxSeconds = 15,
+            };
+            var fall = RunToRecovery(setup, seed);
+            Assert.Equal(patient, fall.Target);
+            Assert.Equal(0, fall.Response);
+            Assert.Equal(rescuer, fall.Responder);
+            Assert.NotNull(fall.CureAct);
+            Assert.True(fall.HealEffect >= fall.CureAct);
+            Assert.True(fall.Recovered >= fall.HealEffect);
+        }
+
+        private static MidfightFall RunToRecovery(MixedEncounter setup, int seed)
+        {
+            using var env = Start(setup, seed);
             var o = env.Observe();
             var start = o.GameTime.TotalSeconds;
             var fall = setup.Schedule(o.Seed);
@@ -125,12 +157,8 @@ namespace WotR.Testing.BattleTests
                 fall.AfterStep(o);
                 if (result.Ended) break;
             }
-            Assert.True(fall.DownAt >= fall.CombatAt + fall.Delay);
-            Assert.Equal(-1, fall.HpAfter);
-            Assert.True(fall.Response >= 0 && fall.CureAct >= fall.Response);
-            Assert.True(fall.Recovered >= fall.CureAct);
             Assert.Same(o, fall.Advance(env, o, start, () => 0, () => 0));
-            Assert.Equal(3, fall.EyeBefore);
+            return fall;
         }
 
         [Theory]

@@ -3,6 +3,8 @@ using System.Linq;
 using Kingmaker;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.PubSubSystem;
+using Kingmaker.RuleSystem;
+using Kingmaker.RuleSystem.Rules.Damage;
 using Kingmaker.UnitLogic.Commands;
 using Kingmaker.UnitLogic.Commands.Base;
 using WotR.Testing.Offline;
@@ -10,7 +12,7 @@ using WotR.Testing.Offline;
 namespace WotR.Testing.BattleTests
 {
     // The schedule and measurements stay on the fixture side of the policy interface.
-    internal sealed class MidfightFall : IUnitCommandActHandler
+    internal sealed class MidfightFall : IUnitCommandActHandler, IGlobalRulebookHandler<RuleHealDamage>
     {
         public int Delay { get; }
         public string Preferred { get; }
@@ -24,6 +26,7 @@ namespace WotR.Testing.BattleTests
         public double? Response { get; private set; }
         public string Responder { get; private set; }
         public double? CureAct { get; private set; }
+        public double? HealEffect { get; private set; }
         public double? Recovered { get; private set; }
         public double? Resumed { get; private set; }
         public int Wards { get; private set; }
@@ -81,6 +84,16 @@ namespace WotR.Testing.BattleTests
         internal void AfterStep(BattleObservation o)
         {
             if (DownAt.HasValue && o.Unit(Target).Conscious) Recovered ??= SinceFall;
+        }
+
+        public void OnEventAboutToTrigger(RuleHealDamage e) { }
+
+        public void OnEventDidTrigger(RuleHealDamage e)
+        {
+            // A touch spell can act before the caster reaches the patient.
+            if (DownAt.HasValue && !Recovered.HasValue && e.Target == patient
+                && !e.IsFake && !e.Interrupted && e.Value > 0)
+                HealEffect ??= SinceFall;
         }
 
         public void HandleUnitCommandDidAct(UnitCommand command)

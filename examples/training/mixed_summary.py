@@ -100,6 +100,8 @@ def fall_summary(rows):
 		response=latency("response"),
 		immediate=sum(f["response"] == 0 for f in falls),
 		cure_act=latency("cureAct"),
+		# Older records only timed the command and the next observation.
+		heal_effect=latency("healEffect") if all("healEffect" in f for f in falls) else None,
 		recovered=recovered,
 		recovery_rate=recovered["n"] / len(falls) if falls else None,
 		recovery_wilson95=wilson(recovered["n"], len(falls)),

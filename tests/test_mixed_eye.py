@@ -113,6 +113,7 @@ class MixedTests(unittest.TestCase):
 					attackBefore=4,
 					response=response,
 					cureAct=None,
+					healEffect=None,
 					recovered=recovery,
 					resumed=None,
 					wards=1,
@@ -121,6 +122,8 @@ class MixedTests(unittest.TestCase):
 			)
 
 		ok = event(1, 10, 0, 8)
+		ok["fall"]["cureAct"] = 4
+		ok["fall"]["healEffect"] = 6
 		late = event(2, 15, 3, None)
 		early_end = event(3, None, None, None)
 		bad = event(4, 10, 2, 9)
@@ -132,7 +135,11 @@ class MixedTests(unittest.TestCase):
 		self.assertEqual(fall["missing"], 1)
 		self.assertEqual(fall["immediate"], 1)
 		self.assertEqual(fall["response"]["mean"], 1.5)
-		self.assertIsNone(fall["cure_act"]["mean"])
+		self.assertEqual(fall["cure_act"]["mean"], 4)
+		self.assertEqual(fall["heal_effect"]["n"], 1)
+		self.assertEqual(fall["heal_effect"]["mean"], 6)
+		del late["fall"]["healEffect"]
+		self.assertIsNone(mixed_summary.summarize([late])["fall"]["heal_effect"])
 		self.assertEqual(fall["recovery_rate"], 0.5)
 		self.assertEqual(fall["coverage"]["eye"], dict(before=10 / 25, after=20 / 35))
 		self.assertEqual(fall["coverage"]["attack"], dict(before=8 / 25, after=16 / 35))

@@ -228,8 +228,13 @@ If a conscious fighter still has Haste and at most 35% HP it uses
 Otherwise the AC witch and attack witch each reserve their refresh and
 the wait immediately before it. Fighters drink potions at or below 35% HP.
 For a newly unconscious fighter the teacher can replace a running order
-with a cure. It prefers a ready rescuer, then the attack witch, another
-fighter with a potion, then the AC witch. While that rescue is under way
+with a cure. When the standing fighter is closer to the elite than the
+casualty is, the teacher prefers a witch with a cure. The elite can block
+the fighter's approach and leave a potion order pending outside reach.
+The distance comparison in the horizontal plane is a positioning heuristic.
+If no witch can help, the fighter can still use a potion. Otherwise the
+usual order favors readiness, then the attack witch, a fighter with a
+potion and the AC witch. While that rescue is under way
 another witch can ward herself or take over the attack penalty. After
 recovery the normal assignments apply again. Between refreshes a targeted
 witch can use Greater False Life, the healer can cure a low-HP fighter,
@@ -279,8 +284,10 @@ A direct damage order here means Boneshaker or
 Ear-Piercing Scream. The rush trigger always describes the teacher's
 assessment of a visited state. For mid-fight events, `fall` gives the time
 from confirmed unconsciousness to the first cure order for that fighter,
-the first cure command acting on that target, the first decision observing
-recovery, and the first subsequent Evil Eye cast. Each delay has its own
+the first cure command acting on that target, the first positive healing
+resolved by `RuleHealDamage` on that fighter (`heal_effect`), the first
+decision observing recovery, and the first subsequent Evil Eye cast.
+A touch spell can act before it delivers healing. Each delay has its own
 sample count. A zero order delay means a response at the same decision.
 Coverage splits cumulative time with the hex active at the knockout,
 including the portions of effects spanning it. The denominator is total

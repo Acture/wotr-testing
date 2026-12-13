@@ -11,7 +11,7 @@
     "reserve": 15
   },
   "evaluation": {
-    "seed": 67001,
+    "seed": 69001,
     "episodes": 200
   },
   "training": {

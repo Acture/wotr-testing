@@ -140,32 +140,51 @@ mods, starts the player, or uploads data. Keep reports and demonstrations local.
 `EvilEyeBenchmark` uses two level-5 fighters and the level-8 Ember witch preset
 against one elite cultist on Core, in real time. The witch starts with no finite
 spell slots: the setup spends spontaneous slots through the game's spellbook API.
-She retains her crossbow, cantrips, hexes and consumables. Default enemy base stats
-are AC 25, HP 19, Strength 20 and Will 30; with the preset's modifiers these are
-AC 31, HP 30, Strength 22 and Will 32 on game 2.7.0. The witch's Evil Eye reduces
-AC by 4. Successful saves shorten its duration through the game's own rules.
+She retains her crossbow, cantrips, hexes and consumables. In the default
+`hasted` encounter both fighters start at Strength 26 with 12 rounds of Haste.
+The extra attacks give the party a limited window to exploit the AC penalty.
+The elite's larger HP pool makes small amounts of direct damage less effective.
+Its base AC 30, HP 93, Strength 20 and Will 30 become AC 36, HP 104, Strength 22
+and Will 32 with the preset's modifiers on game 2.7.0. The witch's Evil Eye
+reduces AC by 4. Successful saves shorten its duration through the game's rules.
 
 ```powershell
-pwsh -NoProfile -File examples/training/Measure-EvilEye.ps1 -Episodes 200 -Seed 5001
+pwsh -NoProfile -File examples/training/Measure-EvilEye.ps1 -Episodes 200 -Seed 5001 -SummaryOnly
 ```
 
-The default comparison runs `eye`, `no-eye` and `game-ai` with identical units and
-seeds. `eye` refreshes the AC hex when absent and the witch's standard action is
-available, and waits between casts; both fighters focus legal basic attacks on
-the enemy. `no-eye` uses basic attacks for all three. `game-ai` enables the actual
-preset brains, including their own choice of abilities and items. It neither
-adds an Evil Eye rule to those brains nor substitutes a scripted policy.
+The four default policies use identical units and seeds. Both fighters use
+basic attacks. For `eye` and `banned` the second fighter waits at the first decision.
+
+| Policy | Witch decisions |
+| --- | --- |
+| `eye` | Apply the AC hex and queue a refresh near expiry. Cast Divine Zap when more than 6.5 seconds of the hex remain, both fighters are down or the elite has at most 2 HP. |
+| `banned` | Keep the same opening and finishing conditions. Without a hex, the witch uses basic attacks until both fighters are down or the elite has at most 2 HP, then tries Divine Zap. |
+| `zap` | Cast only Divine Zap when ready and legal. Wait otherwise. |
+| `attacks` | Use only basic attacks. |
+
+Optional policies include `zap-held` (Divine Zap with the same opening wait),
+`hex-only` (the improved hex timing and opening without Divine Zap) and
+`game-ai` (the preset brains choose abilities and items). The restrictions
+apply to the script's commands. The game still resolves automatic reactions.
+To reproduce the previous comparison, use `-Encounter original` and pass
+`-Policies original-eye,no-eye,game-ai` when calling the script from PowerShell.
+That encounter has unbuffed Strength 16 fighters and base enemy AC 25 and HP 19.
+`original-eye` waits for the hex to expire and uses no cantrips. The legacy
+`no-eye` name remains an alias for `attacks`.
+
 `-EnemyBaseAC`, `-EnemyBaseHP` and `-EnemyBaseStrength` change the encounter for
 calibration. Freeze these settings before evaluating fresh seeds.
 
 Each policy writes `*.episodes.jsonl`. Failed, truncated and dirty episodes stay
 separate from victories and losses. A battle has a 360-game-second limit. The
 summary includes Wilson 95% intervals, elapsed seconds / 6 as rounds, HP lost,
-finite resources consumed, actual hex commands, episodes using a hex, buff
+finite resources consumed, actual witch commands, hex and Divine Zap counts, buff
 applications, and the fraction of game time the elite has the AC hex. Coverage
-comes from the game's buff-added/removed events, not sampled observations. `eye` also exports full
-accepted observation/action demonstrations from clean completed episodes,
-including losses. Keep these large, privileged-state datasets local.
+comes from the game's buff-added/removed events. `-SummaryOnly` skips demonstrations,
+paths to other units and slot descriptions. Use the same mode throughout a
+comparison. Omit this switch to export full `eye` demonstrations from clean
+completed episodes, including losses. Evaluating `bc` requires full observations.
+Keep these large, privileged-state datasets local.
 
 Train a small clone from one or more clean teacher demonstration files (requires
 PyTorch and NumPy in the selected Python environment):

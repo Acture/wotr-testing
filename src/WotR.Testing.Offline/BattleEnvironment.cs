@@ -460,12 +460,15 @@ namespace WotR.Testing.Offline
                             candidates.Add(BattleAction.Delay(entry.Id, target.Id));
                     }
                     if (!unit.Descriptor.State.CanMove) continue;
-                    foreach (var target in battle.Units.Where(t => t != entry && !t.Unit.Descriptor.State.IsDead))
+                    if (Options.IncludeUnitPaths)
                     {
-                        var path = FindGamePath(entry, target);
-                        paths.Add(path);
-                        // In turn-based combat a move is a click on the ground; the ground under a unit is the unit.
-                        if (path.Usable && !turnBased) candidates.Add(BattleAction.Move(entry.Id, path.Id));
+                        foreach (var target in battle.Units.Where(t => t != entry && !t.Unit.Descriptor.State.IsDead))
+                        {
+                            var path = FindGamePath(entry, target);
+                            paths.Add(path);
+                            // In turn-based combat a move is a click on the ground; the ground under a unit is the unit.
+                            if (path.Usable && !turnBased) candidates.Add(BattleAction.Move(entry.Id, path.Id));
+                        }
                     }
                     var limits = cursor == null ? new List<string>() : BattleSmartCursor.GroundLimits(cursor, unit).ToList();
                     foreach (var path in scenarioPaths.Where(p => p.Usable && p.Unit == entry.Id))
@@ -564,7 +567,7 @@ namespace WotR.Testing.Offline
         /// </summary>
         private IReadOnlyList<BattleSlotObservation> ObserveSlots(BattleUnit entry, bool commandable)
         {
-            if (!entry.Controlled) return Array.Empty<BattleSlotObservation>();
+            if (!entry.Controlled || !Options.IncludeSlotDetails) return Array.Empty<BattleSlotObservation>();
             var asPlayer = entry.Unit.IsDirectlyControllable || !InTurnBasedCombat;
             return BattleAbilities.Collect(entry.Unit)
                 .Select(slot => BattleAbilities.Observe(slot, asPlayer
@@ -989,6 +992,13 @@ namespace WotR.Testing.Offline
 
     public sealed class BattleEnvironmentOptions
     {
+        /// <summary>Compute paths to other units and offer the corresponding real-time moves. Scenario paths and
+        /// arbitrary ground points remain available when this is false.</summary>
+        public bool IncludeUnitPaths { get; set; } = true;
+
+        /// <summary>Populate each controlled unit's Slots. Turning this off keeps ability candidates and their validation.</summary>
+        public bool IncludeSlotDetails { get; set; } = true;
+
         /// <summary>The longest game time one step runs without a decision point; the game's round is 6 seconds.</summary>
         public TimeSpan DecisionInterval { get; set; } = TimeSpan.FromSeconds(6);
 

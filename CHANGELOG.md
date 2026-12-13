@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The Evil Eye benchmark now defaults to a tougher elite and two temporarily
+  hasted fighters. It pairs the improved teacher with hex-banned, Divine Zap
+  and basic attack controls. The original encounter and script remain available.
+- Added optional `BattleEnvironmentOptions.IncludeUnitPaths` and
+  `IncludeSlotDetails` for scripts that can omit those observations. Both
+  default to true.
+
 - Offline spell targeting reads the unit prefab's real GameObject layer, so a
   point-targeting spell clicked on a unit does not fail on `get_layer`. Explicit
   persistent cylinder and wall areas run with stand-in views and clean up on

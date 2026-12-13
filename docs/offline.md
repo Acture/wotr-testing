@@ -551,7 +551,9 @@ the action bar shows, whether the unit can use it now and, for a toggle, whether
 on. A unit the player does not control (an enemy in self-play) can use a slot only
 while the game would give it the command: in turn-based combat on its own turn, and
 while the command can still act it, as the candidates below decide. Candidates name a
-slot by its id. The tooltip's damage range, which the game shows
+slot by its id. Setting `BattleEnvironmentOptions.IncludeSlotDetails` to `false`
+leaves `Slots` empty while keeping ability candidates and command checks. The
+default is `true`. The tooltip's damage range, which the game shows
 only for kineticist abilities, is not reported. A controlled unit is ready
 when it is conscious, the game lets it act and it has no command left. It takes a
 command (`Commandable`) when it is ready, and in real time also while it is busy: a
@@ -581,6 +583,12 @@ stays null). A scenario path is usable only by the unit at its start, while that
 unit takes a command and still stands within its corpulence (at least 0.5 m) of the path's
 first point; otherwise `Problem` says why. The environment never computes, repairs
 or measures a path.
+
+For scripts that never select these moves, set
+`BattleEnvironmentOptions.IncludeUnitPaths` to `false`. This skips path queries to
+other units and omits their real-time move candidates. Scenario paths and
+ground-point actions remain available. The default is `true`. Keep the setting
+fixed across a comparison because path queries can also drain the A* queue.
 
 **Actions.** `BattleAction.Attack(unit, target)` runs the command a player's click
 on the target gives (`ClickUnitHandler.CreateCommand`: the unit's auto-use ability
